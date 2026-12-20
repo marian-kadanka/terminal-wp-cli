@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP-CLI Console
  * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...`.
- * Version:     1.0.0
+ * Version:     1.1.0
  * Requires PHP: 7.4
  * License:     GPLv2 or later
  *
@@ -12,7 +12,13 @@
  *
  * Defaults when not defined:
  *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from PATH.
- *   PHAR: wp-cli.phar in the folder above the WordPress root, else in the WordPress root.
+ *   PHAR: wp-cli.phar bundled in this plugin's folder, else in the folder above
+ *         the WordPress root, else in the WordPress root.
+ *
+ * Bundled wp-cli.phar: WP-CLI 3.0.1, official build from
+ *   https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+ *   (SHA-512 verified against wp-cli.phar.sha512 from the same location).
+ *   To update it, replace the file in this folder.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -45,12 +51,25 @@ final class WPCLI_Console {
 		return @is_file( $versioned ) ? $versioned : 'php';
 	}
 
+	/**
+	 * Working directory for commands: relative paths (e.g. `wp db export file.sql`)
+	 * and default output files land here.
+	 */
+	private static function workdir() {
+		return rtrim( ABSPATH, '/' );
+	}
+
 	private static function phar() {
 		if ( defined( 'WPCLI_CONSOLE_PHAR' ) ) {
 			return WPCLI_CONSOLE_PHAR;
 		}
 		$root = rtrim( ABSPATH, '/' );
-		foreach ( [ dirname( $root ) . '/wp-cli.phar', $root . '/wp-cli.phar' ] as $candidate ) {
+		$candidates = [
+			__DIR__ . '/wp-cli.phar',           // bundled with this plugin
+			dirname( $root ) . '/wp-cli.phar',  // folder above the WordPress root
+			$root . '/wp-cli.phar',             // WordPress root
+		];
+		foreach ( $candidates as $candidate ) {
 			if ( @is_file( $candidate ) ) {
 				return $candidate;
 			}
@@ -133,7 +152,7 @@ final class WPCLI_Console {
 	 */
 	private static function run_proc_open( array $argv ) {
 		$spec  = [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
-		$proc  = @proc_open( $argv, $spec, $pipes, rtrim( ABSPATH, '/' ) );
+		$proc  = @proc_open( $argv, $spec, $pipes, self::workdir() );
 		if ( ! is_resource( $proc ) ) {
 			$err = error_get_last();
 			return [ 'started' => false, 'error' => $err ? $err['message'] : 'proc_open() failed' ];
@@ -184,10 +203,16 @@ final class WPCLI_Console {
 		}
 		$cmd = implode( ' ', $parts );
 
+		// popen() has no cwd parameter: switch PHP's working directory to the
+		// WordPress root (same as proc_open above), then switch back.
+		$old_cwd = getcwd();
+		@chdir( self::workdir() );
+
 		error_clear_last();
 		$h = @popen( $cmd, 'r' );
 		if ( false === $h ) {
 			$err = error_get_last();
+			@chdir( $old_cwd );
 			return [ 'started' => false, 'error' => $err ? $err['message'] : 'popen() failed', 'cmd' => $cmd ];
 		}
 		$out = '';
@@ -195,6 +220,7 @@ final class WPCLI_Console {
 			$out .= fread( $h, 65536 );
 		}
 		$code = pclose( $h );
+		@chdir( $old_cwd );
 
 		return [ 'started' => true, 'stdout' => $out, 'stderr' => null, 'code' => $code, 'cmd' => $cmd ];
 	}
@@ -269,7 +295,8 @@ final class WPCLI_Console {
 			<p>
 				PHP: <code><?php echo esc_html( $php ); ?></code><br>
 				Phar: <code><?php echo esc_html( $phar ? $phar : 'not found' ); ?></code><br>
-				WordPress: <code><?php echo esc_html( rtrim( ABSPATH, '/' ) ); ?></code> (added as <code>--path</code> unless you pass one)
+				WordPress: <code><?php echo esc_html( rtrim( ABSPATH, '/' ) ); ?></code> (added as <code>--path</code> unless you pass one)<br>
+				Working directory: <code><?php echo esc_html( self::workdir() ); ?></code> (relative paths and default output files go here; this is the public web root)
 			</p>
 			<form method="post">
 				<?php wp_nonce_field( self::NONCE ); ?>
