@@ -1,0 +1,320 @@
+<?php
+/**
+ * Plugin Name: WP-CLI Console
+ * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...`.
+ * Version:     1.0.0
+ * Requires PHP: 7.4
+ * License:     GPLv2 or later
+ *
+ * Configuration (optional, in wp-config.php):
+ *   define( 'WPCLI_CONSOLE_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
+ *   define( 'WPCLI_CONSOLE_PHAR', '/path/to/wp-cli.phar' );         // WP-CLI phar
+ *
+ * Defaults when not defined:
+ *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from PATH.
+ *   PHAR: wp-cli.phar in the folder above the WordPress root, else in the WordPress root.
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+final class WPCLI_Console {
+
+	const CAP   = 'install_plugins';   // Admins only; also removed by WordPress when DISALLOW_FILE_MODS is true.
+	const SLUG  = 'wpcli-console';
+	const NONCE = 'wpcli_console_run';
+
+	public static function init() {
+		add_action( 'admin_menu', [ __CLASS__, 'menu' ] );
+	}
+
+	public static function menu() {
+		add_management_page( 'WP-CLI', 'WP-CLI', self::CAP, self::SLUG, [ __CLASS__, 'page' ] );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Configuration                                                        */
+	/* ------------------------------------------------------------------ */
+
+	private static function php_bin() {
+		if ( defined( 'WPCLI_CONSOLE_PHP' ) ) {
+			return WPCLI_CONSOLE_PHP;
+		}
+		$versioned = '/usr/php' . PHP_MAJOR_VERSION . PHP_MINOR_VERSION . '/bin/php';
+		return @is_file( $versioned ) ? $versioned : 'php';
+	}
+
+	private static function phar() {
+		if ( defined( 'WPCLI_CONSOLE_PHAR' ) ) {
+			return WPCLI_CONSOLE_PHAR;
+		}
+		$root = rtrim( ABSPATH, '/' );
+		foreach ( [ dirname( $root ) . '/wp-cli.phar', $root . '/wp-cli.phar' ] as $candidate ) {
+			if ( @is_file( $candidate ) ) {
+				return $candidate;
+			}
+		}
+		return '';
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Command line parsing (no shell involved)                             */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Splits a command line into arguments like a POSIX shell does for quoting only:
+	 * whitespace separates, '...' is literal, "..." allows \" and \\, \x escapes x.
+	 * No variables, globbing, pipes, redirects or `;` - those characters are passed literally.
+	 *
+	 * @return array|WP_Error
+	 */
+	private static function parse_args( $line ) {
+		$args  = [];
+		$cur   = '';
+		$in    = false;   // inside an argument
+		$quote = '';      // current quote char
+		$len   = strlen( $line );
+
+		for ( $i = 0; $i < $len; $i++ ) {
+			$c = $line[ $i ];
+
+			if ( "'" === $quote ) {
+				if ( "'" === $c ) {
+					$quote = '';
+				} else {
+					$cur .= $c;
+				}
+				continue;
+			}
+			if ( '"' === $quote ) {
+				if ( '"' === $c ) {
+					$quote = '';
+				} elseif ( '\\' === $c && $i + 1 < $len && in_array( $line[ $i + 1 ], [ '"', '\\' ], true ) ) {
+					$cur .= $line[ ++$i ];
+				} else {
+					$cur .= $c;
+				}
+				continue;
+			}
+			if ( ctype_space( $c ) ) {
+				if ( $in ) {
+					$args[] = $cur;
+					$cur    = '';
+					$in     = false;
+				}
+				continue;
+			}
+			$in = true;
+			if ( "'" === $c || '"' === $c ) {
+				$quote = $c;
+			} elseif ( '\\' === $c && $i + 1 < $len ) {
+				$cur .= $line[ ++$i ];
+			} else {
+				$cur .= $c;
+			}
+		}
+		if ( '' !== $quote ) {
+			return new WP_Error( 'quote', 'Unbalanced ' . $quote . ' quote.' );
+		}
+		if ( $in ) {
+			$args[] = $cur;
+		}
+		return $args;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Execution                                                            */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Method 1: proc_open() with an argument array - PHP starts the program directly,
+	 * no /bin/sh, no quoting. Captures STDOUT and STDERR separately.
+	 */
+	private static function run_proc_open( array $argv ) {
+		$spec  = [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
+		$proc  = @proc_open( $argv, $spec, $pipes, rtrim( ABSPATH, '/' ) );
+		if ( ! is_resource( $proc ) ) {
+			$err = error_get_last();
+			return [ 'started' => false, 'error' => $err ? $err['message'] : 'proc_open() failed' ];
+		}
+		fclose( $pipes[0] );   // No STDIN: confirmation prompts get EOF (use --yes).
+
+		$out  = '';
+		$err  = '';
+		$open = [ 1 => $pipes[1], 2 => $pipes[2] ];
+		foreach ( $open as $p ) {
+			stream_set_blocking( $p, false );
+		}
+		while ( $open ) {
+			$read  = array_values( $open );
+			$write = null;
+			$exc   = null;
+			if ( false === @stream_select( $read, $write, $exc, 1 ) ) {
+				break;
+			}
+			foreach ( $open as $k => $p ) {
+				$chunk = fread( $p, 65536 );
+				if ( false !== $chunk && '' !== $chunk ) {
+					if ( 1 === $k ) {
+						$out .= $chunk;
+					} else {
+						$err .= $chunk;
+					}
+				}
+				if ( feof( $p ) ) {
+					fclose( $p );
+					unset( $open[ $k ] );
+				}
+			}
+		}
+		$code = proc_close( $proc );
+
+		return [ 'started' => true, 'stdout' => $out, 'stderr' => $err, 'code' => $code ];
+	}
+
+	/**
+	 * Method 2: popen() with a command string (runs through /bin/sh).
+	 * Only arguments that need it are quoted. Captures STDOUT only.
+	 */
+	private static function run_popen( array $argv ) {
+		$parts = [];
+		foreach ( $argv as $a ) {
+			$parts[] = preg_match( '~^[A-Za-z0-9_./=:,@%+-]+$~', $a ) ? $a : escapeshellarg( $a );
+		}
+		$cmd = implode( ' ', $parts );
+
+		error_clear_last();
+		$h = @popen( $cmd, 'r' );
+		if ( false === $h ) {
+			$err = error_get_last();
+			return [ 'started' => false, 'error' => $err ? $err['message'] : 'popen() failed', 'cmd' => $cmd ];
+		}
+		$out = '';
+		while ( ! feof( $h ) ) {
+			$out .= fread( $h, 65536 );
+		}
+		$code = pclose( $h );
+
+		return [ 'started' => true, 'stdout' => $out, 'stderr' => null, 'code' => $code, 'cmd' => $cmd ];
+	}
+
+	private static function run( array $args ) {
+		$argv = array_merge( [ self::php_bin(), self::phar() ], $args );
+
+		// Point WP-CLI at this site unless --path was given:
+		$has_path = false;
+		foreach ( $args as $a ) {
+			if ( 0 === strpos( $a, '--path=' ) ) {
+				$has_path = true;
+				break;
+			}
+		}
+		if ( ! $has_path ) {
+			$argv[] = '--path=' . rtrim( ABSPATH, '/' );
+		}
+
+		@set_time_limit( 0 );
+
+		$r           = self::run_proc_open( $argv );
+		$r['method'] = 'proc_open (no shell)';
+		$r['argv']   = $argv;
+
+		// Exit 127 with no output = the program never ran (exec refused / not found).
+		// Safe to retry the other way because nothing was executed.
+		if ( ! $r['started'] || ( 127 === $r['code'] && '' === $r['stdout'] ) ) {
+			$first        = $r;
+			$r            = self::run_popen( $argv );
+			$r['method']  = 'popen (via /bin/sh, STDERR not captured)';
+			$r['argv']    = $argv;
+			$r['first']   = $first;
+		}
+		return $r;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Admin page                                                           */
+	/* ------------------------------------------------------------------ */
+
+	public static function page() {
+		if ( ! current_user_can( self::CAP ) ) {
+			wp_die( 'Forbidden' );
+		}
+
+		$php     = self::php_bin();
+		$phar    = self::phar();
+		$command = '';
+		$result  = null;
+		$error   = '';
+
+		if ( isset( $_POST['wpcli_command'] ) ) {
+			check_admin_referer( self::NONCE );
+			$command = trim( wp_unslash( $_POST['wpcli_command'] ) );
+			$command = preg_replace( '/^wp\s+/', '', $command );   // Allow "wp ..." too.
+
+			if ( '' === $phar ) {
+				$error = 'wp-cli.phar not found.';
+			} elseif ( '' !== $command ) {
+				$args = self::parse_args( $command );
+				if ( is_wp_error( $args ) ) {
+					$error = $args->get_error_message();
+				} else {
+					$result = self::run( $args );
+				}
+			}
+		}
+		?>
+		<div class="wrap">
+			<h1>WP-CLI</h1>
+			<p>
+				PHP: <code><?php echo esc_html( $php ); ?></code><br>
+				Phar: <code><?php echo esc_html( $phar ? $phar : 'not found' ); ?></code><br>
+				WordPress: <code><?php echo esc_html( rtrim( ABSPATH, '/' ) ); ?></code> (added as <code>--path</code> unless you pass one)
+			</p>
+			<form method="post">
+				<?php wp_nonce_field( self::NONCE ); ?>
+				<p>
+					<code>wp</code>
+					<input type="text" name="wpcli_command" class="large-text code" style="width:80%"
+						value="<?php echo esc_attr( $command ); ?>" placeholder="plugin list" autofocus>
+					<?php submit_button( 'Run', 'primary', 'submit', false ); ?>
+				</p>
+				<p class="description">No STDIN: add <code>--yes</code> to commands that ask for confirmation.</p>
+			</form>
+
+			<?php if ( $error ) : ?>
+				<div class="notice notice-error"><p><?php echo esc_html( $error ); ?></p></div>
+			<?php endif; ?>
+
+			<?php if ( $result ) : ?>
+				<h2>Result</h2>
+				<p>
+					Method: <?php echo esc_html( $result['method'] ); ?><br>
+					<?php if ( ! empty( $result['first'] ) ) : ?>
+						proc_open attempt: <?php echo esc_html( $result['first']['started'] ? 'exit ' . $result['first']['code'] . ( '' !== $result['first']['stderr'] ? ' - ' . trim( $result['first']['stderr'] ) : '' ) : $result['first']['error'] ); ?><br>
+					<?php endif; ?>
+					<?php if ( $result['started'] ) : ?>
+						Exit code: <strong><?php echo (int) $result['code']; ?></strong>
+					<?php else : ?>
+						<strong>Did not run:</strong> <?php echo esc_html( $result['error'] ); ?>
+					<?php endif; ?>
+				</p>
+				<?php if ( $result['started'] ) : ?>
+					<h3>STDOUT</h3>
+					<pre style="background:#1d2327;color:#f0f0f1;padding:12px;overflow:auto;max-height:70vh"><?php echo esc_html( $result['stdout'] ); ?></pre>
+					<?php if ( null !== $result['stderr'] && '' !== $result['stderr'] ) : ?>
+						<h3>STDERR</h3>
+						<pre style="background:#3c1618;color:#f0f0f1;padding:12px;overflow:auto;max-height:40vh"><?php echo esc_html( $result['stderr'] ); ?></pre>
+					<?php endif; ?>
+				<?php endif; ?>
+				<details>
+					<summary>Arguments passed</summary>
+					<pre><?php echo esc_html( implode( "\n", $result['argv'] ) ); ?></pre>
+				</details>
+			<?php endif; ?>
+		</div>
+		<?php
+	}
+}
+
+WPCLI_Console::init();
