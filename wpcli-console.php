@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: WP-CLI Console
- * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...`.
- * Version:     1.1.2
+ * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
+ * Version:     1.2.0
  * Requires PHP: 7.4
  * License:     GPLv2 or later
  *
@@ -32,8 +32,13 @@ final class WPCLI_Console {
 	const SLUG  = 'wpcli-console';
 	const NONCE = 'wpcli_console_run';
 
+	const NONCE_DOWNLOAD = 'wpcli_console_download';
+	const NONCE_DELETE   = 'wpcli_console_delete';
+
 	public static function init() {
 		add_action( 'admin_menu', [ __CLASS__, 'menu' ] );
+		// Download goes through wp-admin/admin-post.php so headers can be sent before any admin HTML.
+		add_action( 'admin_post_wpcli_console_download', [ __CLASS__, 'download' ] );
 	}
 
 	public static function menu() {
@@ -309,6 +314,72 @@ final class WPCLI_Console {
 	}
 
 	/* ------------------------------------------------------------------ */
+	/* Files in the working directory                                       */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Resolves a file name from a request to a regular file directly inside the
+	 * working directory. Rejects paths, "..", and symlinks pointing elsewhere.
+	 *
+	 * @return string|false Absolute path, or false.
+	 */
+	private static function resolve_file( $name ) {
+		$name = (string) $name;
+		if ( '' === $name || basename( $name ) !== $name || '.' === $name || '..' === $name ) {
+			return false;
+		}
+		$dir  = realpath( self::workdir() );
+		$real = realpath( $dir . '/' . $name );
+		if ( false === $dir || false === $real || dirname( $real ) !== $dir || ! is_file( $real ) ) {
+			return false;
+		}
+		return $real;
+	}
+
+	/** Regular files directly in the working directory, newest first. */
+	private static function list_files() {
+		$dir   = self::workdir();
+		$files = [];
+		foreach ( (array) @scandir( $dir ) as $name ) {
+			$path = $dir . '/' . $name;
+			// Same check as download/delete, so every listed file can be acted on
+			// (skips folders and symlinks that point outside this directory).
+			if ( false === self::resolve_file( $name ) ) {
+				continue;
+			}
+			$files[] = [ 'name' => $name, 'size' => (int) @filesize( $path ), 'mtime' => (int) @filemtime( $path ) ];
+		}
+		usort( $files, function ( $a, $b ) {
+			return $b['mtime'] - $a['mtime'];
+		} );
+		return $files;
+	}
+
+	/** admin-post.php?action=wpcli_console_download&file=...&_wpnonce=... */
+	public static function download() {
+		if ( ! current_user_can( self::CAP ) ) {
+			wp_die( 'Forbidden', 403 );
+		}
+		check_admin_referer( self::NONCE_DOWNLOAD );
+
+		$file = self::resolve_file( isset( $_GET['file'] ) ? wp_unslash( $_GET['file'] ) : '' );
+		if ( false === $file ) {
+			wp_die( 'File not found.', 404 );
+		}
+
+		while ( ob_get_level() ) {
+			ob_end_clean();
+		}
+		nocache_headers();
+		header( 'Content-Type: application/octet-stream' );
+		header( 'Content-Disposition: attachment; filename="' . str_replace( [ '"', "\r", "\n" ], '', basename( $file ) ) . '"' );
+		header( 'Content-Length: ' . filesize( $file ) );
+		header( 'X-Content-Type-Options: nosniff' );
+		readfile( $file );
+		exit;
+	}
+
+	/* ------------------------------------------------------------------ */
 	/* Admin page                                                           */
 	/* ------------------------------------------------------------------ */
 
@@ -322,6 +393,21 @@ final class WPCLI_Console {
 		$command = '';
 		$result  = null;
 		$error   = '';
+		$notice  = '';
+
+		if ( isset( $_POST['wpcli_delete'] ) ) {
+			check_admin_referer( self::NONCE_DELETE );
+			$name = wp_unslash( $_POST['wpcli_delete'] );
+			$file = self::resolve_file( $name );
+			if ( false === $file ) {
+				$error = 'File not found: ' . $name;
+			} elseif ( @unlink( $file ) ) {
+				$notice = 'Deleted: ' . $name;
+			} else {
+				$err   = error_get_last();
+				$error = 'Could not delete ' . $name . ( $err ? ': ' . $err['message'] : '' );
+			}
+		}
 
 		if ( isset( $_POST['wpcli_command'] ) ) {
 			check_admin_referer( self::NONCE );
@@ -362,6 +448,9 @@ final class WPCLI_Console {
 			<?php if ( $error ) : ?>
 				<div class="notice notice-error"><p><?php echo esc_html( $error ); ?></p></div>
 			<?php endif; ?>
+			<?php if ( $notice ) : ?>
+				<div class="notice notice-success"><p><?php echo esc_html( $notice ); ?></p></div>
+			<?php endif; ?>
 
 			<?php if ( $result ) : ?>
 				<h2>Result</h2>
@@ -389,6 +478,36 @@ final class WPCLI_Console {
 					<pre><?php echo esc_html( implode( "\n", $result['argv'] ) ); ?></pre>
 				</details>
 			<?php endif; ?>
+
+			<h2>Files in <code><?php echo esc_html( self::workdir() ); ?></code></h2>
+			<p class="description">Files only (no folders), newest first. Delete is permanent.</p>
+			<table class="widefat striped" style="max-width:1000px">
+				<thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Modified</th><th></th></tr></thead>
+				<tbody>
+				<?php foreach ( self::list_files() as $f ) : ?>
+					<?php
+					$download = wp_nonce_url(
+						add_query_arg( [ 'action' => 'wpcli_console_download', 'file' => rawurlencode( $f['name'] ) ], admin_url( 'admin-post.php' ) ),
+						self::NONCE_DOWNLOAD
+					);
+					?>
+					<tr>
+						<td><code><?php echo esc_html( $f['name'] ); ?></code></td>
+						<td style="text-align:right"><?php echo esc_html( size_format( $f['size'], 1 ) ?: '0 B' ); ?></td>
+						<td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $f['mtime'] ) ); ?></td>
+						<td style="white-space:nowrap">
+							<a class="button button-small" href="<?php echo esc_url( $download ); ?>">Download</a>
+							<form method="post" style="display:inline"
+								onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( 'Permanently delete ' . $f['name'] . '?' ) ); ?>);">
+								<?php wp_nonce_field( self::NONCE_DELETE ); ?>
+								<input type="hidden" name="wpcli_delete" value="<?php echo esc_attr( $f['name'] ); ?>">
+								<button type="submit" class="button button-small button-link-delete">Delete</button>
+							</form>
+						</td>
+					</tr>
+				<?php endforeach; ?>
+				</tbody>
+			</table>
 		</div>
 		<?php
 	}
