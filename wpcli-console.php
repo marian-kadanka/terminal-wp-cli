@@ -2,13 +2,17 @@
 /**
  * Plugin Name: WP-CLI Console
  * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:     1.3.1
+ * Version:     1.4.0
  * Requires PHP: 7.4
  * License:     GPLv2 or later
  *
  * Access: WordPress administrators only (users with the administrator role);
  * on multisite, super administrators only. Disabled entirely when
  * DISALLOW_FILE_MODS is true (WP-CLI can install and change code).
+ *
+ * Audit log: every command, delete, download, refused access and failed
+ * nonce check is written with error_log() to the host's server log, one line
+ * per event, prefixed "WP-CLI Console:". See log() for details.
  *
  * Configuration (optional, in wp-config.php):
  *   define( 'WPCLI_CONSOLE_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
@@ -371,6 +375,65 @@ final class WPCLI_Console {
 	}
 
 	/* ------------------------------------------------------------------ */
+	/* Audit log                                                            */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Writes one audit line with error_log():
+	 *   WP-CLI Console: event="run" user="admin" user_id=1 ip="1.2.3.4" site="https://..." ...
+	 *
+	 * Destination: PHP's error_log setting (the host's log), or the web server's
+	 * error log when that setting is empty. Exception: if error_log points to a
+	 * file inside the WordPress folder (e.g. wp-content/debug.log with
+	 * WP_DEBUG_LOG), which can be downloadable by URL, the line goes straight to
+	 * the web server's error log instead (error_log() message type 4).
+	 *
+	 * Every value is JSON-encoded, so line breaks and control characters in a
+	 * command or file name cannot forge extra log lines.
+	 */
+	private static function log( $event, array $fields = [] ) {
+		$user = wp_get_current_user();
+		$data = [
+			'event'   => $event,
+			'user'    => ( $user && $user->exists() ) ? $user->user_login : '-',
+			'user_id' => ( $user && $user->exists() ) ? (int) $user->ID : 0,
+			'ip'      => isset( $_SERVER['REMOTE_ADDR'] ) && is_string( $_SERVER['REMOTE_ADDR'] ) ? $_SERVER['REMOTE_ADDR'] : '-',
+			'site'    => home_url(),
+		] + $fields;
+
+		$parts = [];
+		foreach ( $data as $key => $value ) {
+			$parts[] = $key . '=' . json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
+		}
+		$line = 'WP-CLI Console: ' . implode( ' ', $parts );
+
+		$dest     = (string) ini_get( 'error_log' );
+		$in_site  = false;
+		if ( '' !== $dest && '/' === $dest[0] ) {
+			$dir     = realpath( dirname( $dest ) );
+			$root    = realpath( ABSPATH );
+			$in_site = $dir && $root && ( $dir === $root || 0 === strpos( $dir . '/', rtrim( $root, '/' ) . '/' ) );
+		}
+		error_log( $line, $in_site ? 4 : 0 );
+	}
+
+	/** Command arguments for the log, with password values replaced by ***. */
+	private static function redact( array $args ) {
+		return array_map( function ( $a ) {
+			return preg_replace( '/^(--(?:user_pass|user-pass|password|pass|dbpass|db_pass|admin_password)=).*$/is', '$1***', $a );
+		}, $args );
+	}
+
+	/** Nonce check that logs the failure before stopping (replaces check_admin_referer()). */
+	private static function verify_nonce( $action ) {
+		$nonce = self::req_string( $_REQUEST, '_wpnonce' );
+		if ( ! wp_verify_nonce( $nonce, $action ) ) {
+			self::log( 'bad_nonce', [ 'for' => $action ] );
+			wp_die( 'The link or form has expired. Reload the page and try again.', 403 );
+		}
+	}
+
+	/* ------------------------------------------------------------------ */
 	/* Files in the working directory                                       */
 	/* ------------------------------------------------------------------ */
 
@@ -430,14 +493,18 @@ final class WPCLI_Console {
 	/** admin-post.php?action=wpcli_console_download&file=...&_wpnonce=... */
 	public static function download() {
 		if ( ! self::allowed() ) {
+			self::log( 'forbidden', [ 'for' => 'download' ] );
 			wp_die( 'Forbidden', 403 );
 		}
-		check_admin_referer( self::NONCE_DOWNLOAD );
+		self::verify_nonce( self::NONCE_DOWNLOAD );
 
-		$file = self::resolve_file( self::req_string( $_GET, 'file' ) );
+		$requested = self::req_string( $_GET, 'file' );
+		$file      = self::resolve_file( $requested );
 		if ( false === $file ) {
+			self::log( 'download', [ 'file' => $requested, 'result' => 'not_found' ] );
 			wp_die( 'File not found.', 404 );
 		}
+		self::log( 'download', [ 'file' => $requested, 'bytes' => (int) filesize( $file ), 'result' => 'sent' ] );
 
 		while ( ob_get_level() ) {
 			ob_end_clean();
@@ -459,6 +526,7 @@ final class WPCLI_Console {
 
 	public static function page() {
 		if ( ! self::allowed() ) {
+			self::log( 'forbidden', [ 'for' => 'page' ] );
 			wp_die( 'Forbidden', 403 );
 		}
 
@@ -470,25 +538,29 @@ final class WPCLI_Console {
 		$notice  = '';
 
 		if ( isset( $_POST['wpcli_delete'] ) ) {
-			check_admin_referer( self::NONCE_DELETE );
+			self::verify_nonce( self::NONCE_DELETE );
 			$name = rawurldecode( self::req_string( $_POST, 'wpcli_delete' ) );   // sent rawurlencode()d
 			$file = self::resolve_file( $name );
 			if ( false === $file ) {
 				$error = 'File not found: ' . $name;
+				self::log( 'delete', [ 'file' => $name, 'result' => 'not_found' ] );
 			} elseif ( self::is_protected( $name ) || self::is_protected( basename( $file ) ) ) {
 				// Second check: a symlink with an innocent name pointing to e.g. wp-config.php.
 				$error = 'Protected file, not deleted: ' . $name;
+				self::log( 'delete', [ 'file' => $name, 'result' => 'refused_protected' ] );
 			} elseif ( @unlink( self::workdir() . '/' . $name ) ) {
 				// Removes the directory entry itself (for a symlink: the link, not its target).
 				$notice = 'Deleted: ' . $name;
+				self::log( 'delete', [ 'file' => $name, 'result' => 'deleted' ] );
 			} else {
 				$err   = error_get_last();
 				$error = 'Could not delete ' . $name . ( $err ? ': ' . $err['message'] : '' );
+				self::log( 'delete', [ 'file' => $name, 'result' => 'failed', 'error' => $err ? $err['message'] : '' ] );
 			}
 		}
 
 		if ( isset( $_POST['wpcli_command'] ) ) {
-			check_admin_referer( self::NONCE );
+			self::verify_nonce( self::NONCE );
 			$command = trim( self::req_string( $_POST, 'wpcli_command' ) );
 			$command = preg_replace( '/^wp\s+/', '', $command );   // Allow "wp ..." too.
 
@@ -499,7 +571,16 @@ final class WPCLI_Console {
 				if ( is_wp_error( $args ) ) {
 					$error = $args->get_error_message();
 				} else {
+					// Logged before running, so an attempt is recorded even if the
+					// request dies (timeout) before the command finishes.
+					self::log( 'run', [ 'args' => self::redact( $args ) ] );
 					$result = self::run( $args );
+					self::log( 'run_end', [
+						'args'   => self::redact( $args ),
+						'method' => $result['method'],
+						'exit'   => $result['started'] ? (int) $result['code'] : null,
+						'error'  => $result['started'] ? '' : (string) $result['error'],
+					] );
 				}
 			}
 		}
