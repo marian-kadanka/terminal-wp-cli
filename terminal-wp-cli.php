@@ -271,7 +271,8 @@ final class Terminal_WP_CLI {
 		$head = (string) @file_get_contents( $path, false, null, 0, 256 );
 		$php  = 0 === strpos( $head, '<?php' )
 			|| 1 === preg_match( '~^#![^\n]*\bphp[0-9.]*\s*(\n|$)~', $head );
-		return $php ? [ self::php_bin(), $path ] : [ $path ];
+		// Without a php.ini, PHP CLI stops at 128M, too little for WP-CLI on a site with large plugins.
+		return $php ? [ self::php_bin(), '-d', 'memory_limit=-1', $path ] : [ $path ];
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -685,14 +686,24 @@ final class Terminal_WP_CLI {
 			] );
 		}
 
+		// The command may have created or deleted files, so the last response brings a fresh file table.
+		$finished = $done && ! $more;
+		$files    = '';
+		if ( $finished ) {
+			ob_start();
+			self::files_table();
+			$files = ob_get_clean();
+		}
+
 		wp_send_json_success( [
 			// wp_send_json() replaces invalid UTF-8 so the JSON stays valid.
 			'out'     => $out,
 			'err'     => $err,
 			'out_off' => $out_off,
 			'err_off' => $err_off,
-			'done'    => $done && ! $more,
+			'done'    => $finished,
 			'exit'    => $code,
+			'files'   => $files,
 			'elapsed' => time() - (int) @file_get_contents( $dir . '/started' ),
 		] );
 	}
@@ -734,14 +745,15 @@ final class Terminal_WP_CLI {
 	}
 	function poll() {
 		post('terminal_wp_cli_poll', { out: outOff, err: errOff }).then(function (res) {
-			if (!res.success) { status.textContent = (res.data && res.data.message) || 'Error'; stop.hidden = true; return; }
+			if (!res.success) { status.textContent = (res.data && res.data.message) || 'Error'; stop.remove(); return; }
 			var d = res.data; failures = 0;
 			if (d.out) { out.textContent += d.out; out.scrollTop = out.scrollHeight; }
 			if (d.err) { err.textContent += d.err; errWrap.hidden = false; }
 			outOff = d.out_off; errOff = d.err_off;
 			if (d.done) {
 				status.textContent = 'Finished after ' + d.elapsed + ' s, exit code ' + d.exit;
-				stop.hidden = true;
+				stop.remove();
+				document.getElementById('terminal-wp-cli-files').outerHTML = d.files;
 			} else {
 				status.textContent = 'Running… ' + d.elapsed + ' s';
 				setTimeout(poll, 1000);
@@ -878,6 +890,43 @@ JS
 			return $b['mtime'] - $a['mtime'];
 		} );
 		return $files;
+	}
+
+	/** Prints the file table, for the page and for the last ajax_poll() response of a job. */
+	private static function files_table() {
+		?>
+		<table id="terminal-wp-cli-files" class="widefat striped" style="max-width:1000px">
+			<thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Modified</th><th></th></tr></thead>
+			<tbody>
+			<?php foreach ( self::list_files() as $f ) : ?>
+				<?php
+				$download = wp_nonce_url(
+					add_query_arg( [ 'action' => 'terminal_wp_cli_download', 'file' => rawurlencode( $f['name'] ) ], admin_url( 'admin-post.php' ) ),
+					self::NONCE_DOWNLOAD
+				);
+				?>
+				<tr>
+					<td><code><?php echo self::h( $f['name'] ); ?></code></td>
+					<td style="text-align:right"><?php echo esc_html( size_format( $f['size'], 1 ) ?: '0 B' ); ?></td>
+					<td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $f['mtime'] ) ); ?></td>
+					<td style="white-space:nowrap">
+						<a class="button button-small" href="<?php echo esc_url( $download ); ?>">Download</a>
+						<?php if ( $f['protected'] ) : ?>
+							<span class="description">protected</span>
+						<?php else : ?>
+						<form method="post" style="display:inline"
+							onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( 'Permanently delete ' . $f['name'] . '?', JSON_INVALID_UTF8_SUBSTITUTE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) ); ?>);">
+							<?php wp_nonce_field( self::NONCE_DELETE ); ?>
+							<input type="hidden" name="wpcli_delete" value="<?php echo esc_attr( rawurlencode( $f['name'] ) ); ?>">
+							<button type="submit" class="button button-small button-link-delete">Delete</button>
+						</form>
+						<?php endif; ?>
+					</td>
+				</tr>
+			<?php endforeach; ?>
+			</tbody>
+		</table>
+		<?php
 	}
 
 	/** admin-post.php?action=terminal_wp_cli_download&file=...&_wpnonce=... */
@@ -1167,37 +1216,7 @@ JS
 
 			<h2>Files in <code><?php echo esc_html( self::workdir() ); ?></code></h2>
 			<p class="description">Files only (no folders), newest first. Delete is permanent; WordPress core and server config files cannot be deleted here.</p>
-			<table class="widefat striped" style="max-width:1000px">
-				<thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Modified</th><th></th></tr></thead>
-				<tbody>
-				<?php foreach ( self::list_files() as $f ) : ?>
-					<?php
-					$download = wp_nonce_url(
-						add_query_arg( [ 'action' => 'terminal_wp_cli_download', 'file' => rawurlencode( $f['name'] ) ], admin_url( 'admin-post.php' ) ),
-						self::NONCE_DOWNLOAD
-					);
-					?>
-					<tr>
-						<td><code><?php echo self::h( $f['name'] ); ?></code></td>
-						<td style="text-align:right"><?php echo esc_html( size_format( $f['size'], 1 ) ?: '0 B' ); ?></td>
-						<td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $f['mtime'] ) ); ?></td>
-						<td style="white-space:nowrap">
-							<a class="button button-small" href="<?php echo esc_url( $download ); ?>">Download</a>
-							<?php if ( $f['protected'] ) : ?>
-								<span class="description">protected</span>
-							<?php else : ?>
-							<form method="post" style="display:inline"
-								onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( 'Permanently delete ' . $f['name'] . '?', JSON_INVALID_UTF8_SUBSTITUTE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) ); ?>);">
-								<?php wp_nonce_field( self::NONCE_DELETE ); ?>
-								<input type="hidden" name="wpcli_delete" value="<?php echo esc_attr( rawurlencode( $f['name'] ) ); ?>">
-								<button type="submit" class="button button-small button-link-delete">Delete</button>
-							</form>
-							<?php endif; ?>
-						</td>
-					</tr>
-				<?php endforeach; ?>
-				</tbody>
-			</table>
+			<?php self::files_table(); ?>
 		</div>
 		<?php
 	}
