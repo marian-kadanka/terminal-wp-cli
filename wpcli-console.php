@@ -2,9 +2,13 @@
 /**
  * Plugin Name: WP-CLI Console
  * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:     1.2.1
+ * Version:     1.3.0
  * Requires PHP: 7.4
  * License:     GPLv2 or later
+ *
+ * Access: WordPress administrators only (users with the administrator role);
+ * on multisite, super administrators only. Disabled entirely when
+ * DISALLOW_FILE_MODS is true (WP-CLI can install and change code).
  *
  * Configuration (optional, in wp-config.php):
  *   define( 'WPCLI_CONSOLE_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
@@ -28,7 +32,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class WPCLI_Console {
 
-	const CAP   = 'install_plugins';   // Admins only; also removed by WordPress when DISALLOW_FILE_MODS is true.
 	const SLUG  = 'wpcli-console';
 	const NONCE = 'wpcli_console_run';
 
@@ -41,8 +44,46 @@ final class WPCLI_Console {
 		add_action( 'admin_post_wpcli_console_download', [ __CLASS__, 'download' ] );
 	}
 
+	/**
+	 * Who may use the plugin:
+	 * - multisite: super administrators only (is_super_admin());
+	 * - single site: users with the administrator role who also have manage_options
+	 *   (a capability alone could be granted to other roles by a role editor plugin).
+	 * Nobody when DISALLOW_FILE_MODS is true: WP-CLI can install and change code,
+	 * which that constant is meant to prevent.
+	 */
+	private static function allowed() {
+		if ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) {
+			return false;
+		}
+		if ( ! is_user_logged_in() ) {
+			return false;
+		}
+		if ( is_multisite() ) {
+			return is_super_admin();
+		}
+		$user = wp_get_current_user();
+		return in_array( 'administrator', (array) $user->roles, true ) && current_user_can( 'manage_options' );
+	}
+
+	/** Capability WordPress itself checks before opening the page (allowed() is checked too). */
+	private static function menu_cap() {
+		return is_multisite() ? 'manage_network' : 'manage_options';
+	}
+
 	public static function menu() {
-		add_management_page( 'WP-CLI', 'WP-CLI', self::CAP, self::SLUG, [ __CLASS__, 'page' ] );
+		if ( self::allowed() ) {
+			add_management_page( 'WP-CLI', 'WP-CLI', self::menu_cap(), self::SLUG, [ __CLASS__, 'page' ] );
+		}
+	}
+
+	/** Returns a request value only if it is a string without NUL bytes, else ''. */
+	private static function req_string( array $source, $key ) {
+		if ( ! isset( $source[ $key ] ) || ! is_string( $source[ $key ] ) ) {
+			return '';
+		}
+		$value = wp_unslash( $source[ $key ] );
+		return false === strpos( $value, "\0" ) ? $value : '';
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -301,9 +342,16 @@ final class WPCLI_Console {
 		$r['method'] = 'proc_open (no shell)';
 		$r['argv']   = $argv;
 
-		// Exit 127 with no output = the program never ran (exec refused / not found).
-		// Safe to retry the other way because nothing was executed.
-		if ( ! $r['started'] || ( 127 === $r['code'] && '' === $r['stdout'] ) ) {
+		// Fall back to popen() only when proc_open() could not start PHP at all, so a
+		// command is never executed twice. Exit 127 with no output can mean "exec
+		// failed" (PHP 8.2 and older report it that way) or a command that really
+		// exited 127: a side-effect-free probe (`wp --version`) tells them apart.
+		$exec_failed = ! $r['started'];
+		if ( ! $exec_failed && 127 === $r['code'] && '' === $r['stdout'] ) {
+			$probe       = self::run_proc_open( [ self::php_bin(), self::phar(), '--version' ] );
+			$exec_failed = ! $probe['started'] || ( 127 === $probe['code'] && '' === $probe['stdout'] );
+		}
+		if ( $exec_failed ) {
 			$first        = $r;
 			$r            = self::run_popen( $argv );
 			$r['method']  = 'popen (via /bin/sh, STDERR not captured)';
@@ -325,7 +373,7 @@ final class WPCLI_Console {
 	 */
 	private static function resolve_file( $name ) {
 		$name = (string) $name;
-		if ( '' === $name || basename( $name ) !== $name || '.' === $name || '..' === $name ) {
+		if ( '' === $name || false !== strpos( $name, "\0" ) || basename( $name ) !== $name || '.' === $name || '..' === $name ) {
 			return false;
 		}
 		$dir  = realpath( self::workdir() );
@@ -339,10 +387,10 @@ final class WPCLI_Console {
 	/**
 	 * Files that Delete refuses: WordPress core files in the root (index.php,
 	 * wp-*.php, xmlrpc.php, license.txt, readme.html) and server/PHP config
-	 * files (.htaccess, .user.ini, php.ini, web.config, wordfence-waf.php).
+	 * files (.htaccess, .htpasswd, .user.ini, php.ini, web.config, wordfence-waf.php).
 	 */
 	private static function is_protected( $name ) {
-		$fixed = [ 'index.php', 'xmlrpc.php', 'license.txt', 'readme.html', '.htaccess', '.user.ini', 'php.ini', 'web.config', 'wordfence-waf.php' ];
+		$fixed = [ 'index.php', 'xmlrpc.php', 'license.txt', 'readme.html', '.htaccess', '.htpasswd', '.user.ini', 'php.ini', 'web.config', 'wordfence-waf.php' ];
 		return in_array( strtolower( $name ), $fixed, true ) || 1 === preg_match( '/^wp-.*\.php$/i', $name );
 	}
 
@@ -357,7 +405,12 @@ final class WPCLI_Console {
 			if ( false === self::resolve_file( $name ) ) {
 				continue;
 			}
-			$files[] = [ 'name' => $name, 'size' => (int) @filesize( $path ), 'mtime' => (int) @filemtime( $path ) ];
+			$files[] = [
+				'name'      => $name,
+				'size'      => (int) @filesize( $path ),
+				'mtime'     => (int) @filemtime( $path ),
+				'protected' => self::is_protected( $name ) || self::is_protected( basename( (string) realpath( $path ) ) ),
+			];
 		}
 		usort( $files, function ( $a, $b ) {
 			return $b['mtime'] - $a['mtime'];
@@ -367,12 +420,12 @@ final class WPCLI_Console {
 
 	/** admin-post.php?action=wpcli_console_download&file=...&_wpnonce=... */
 	public static function download() {
-		if ( ! current_user_can( self::CAP ) ) {
+		if ( ! self::allowed() ) {
 			wp_die( 'Forbidden', 403 );
 		}
 		check_admin_referer( self::NONCE_DOWNLOAD );
 
-		$file = self::resolve_file( isset( $_GET['file'] ) ? wp_unslash( $_GET['file'] ) : '' );
+		$file = self::resolve_file( self::req_string( $_GET, 'file' ) );
 		if ( false === $file ) {
 			wp_die( 'File not found.', 404 );
 		}
@@ -394,8 +447,8 @@ final class WPCLI_Console {
 	/* ------------------------------------------------------------------ */
 
 	public static function page() {
-		if ( ! current_user_can( self::CAP ) ) {
-			wp_die( 'Forbidden' );
+		if ( ! self::allowed() ) {
+			wp_die( 'Forbidden', 403 );
 		}
 
 		$php     = self::php_bin();
@@ -407,13 +460,15 @@ final class WPCLI_Console {
 
 		if ( isset( $_POST['wpcli_delete'] ) ) {
 			check_admin_referer( self::NONCE_DELETE );
-			$name = wp_unslash( $_POST['wpcli_delete'] );
+			$name = self::req_string( $_POST, 'wpcli_delete' );
 			$file = self::resolve_file( $name );
 			if ( false === $file ) {
 				$error = 'File not found: ' . $name;
-			} elseif ( self::is_protected( $name ) ) {
+			} elseif ( self::is_protected( $name ) || self::is_protected( basename( $file ) ) ) {
+				// Second check: a symlink with an innocent name pointing to e.g. wp-config.php.
 				$error = 'Protected file, not deleted: ' . $name;
-			} elseif ( @unlink( $file ) ) {
+			} elseif ( @unlink( self::workdir() . '/' . $name ) ) {
+				// Removes the directory entry itself (for a symlink: the link, not its target).
 				$notice = 'Deleted: ' . $name;
 			} else {
 				$err   = error_get_last();
@@ -423,7 +478,7 @@ final class WPCLI_Console {
 
 		if ( isset( $_POST['wpcli_command'] ) ) {
 			check_admin_referer( self::NONCE );
-			$command = trim( wp_unslash( $_POST['wpcli_command'] ) );
+			$command = trim( self::req_string( $_POST, 'wpcli_command' ) );
 			$command = preg_replace( '/^wp\s+/', '', $command );   // Allow "wp ..." too.
 
 			if ( '' === $phar ) {
@@ -509,7 +564,7 @@ final class WPCLI_Console {
 						<td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $f['mtime'] ) ); ?></td>
 						<td style="white-space:nowrap">
 							<a class="button button-small" href="<?php echo esc_url( $download ); ?>">Download</a>
-							<?php if ( self::is_protected( $f['name'] ) ) : ?>
+							<?php if ( $f['protected'] ) : ?>
 								<span class="description">protected</span>
 							<?php else : ?>
 							<form method="post" style="display:inline"
