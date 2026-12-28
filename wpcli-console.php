@@ -2,13 +2,14 @@
 /**
  * Plugin Name: WP-CLI Console
  * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...`.
- * Version:     1.1.1
+ * Version:     1.1.2
  * Requires PHP: 7.4
  * License:     GPLv2 or later
  *
  * Configuration (optional, in wp-config.php):
  *   define( 'WPCLI_CONSOLE_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
  *   define( 'WPCLI_CONSOLE_PHAR', '/path/to/wp-cli.phar' );         // WP-CLI phar
+ *   define( 'WPCLI_CONSOLE_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders)
  *
  * Defaults when not defined:
  *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from PATH.
@@ -57,6 +58,26 @@ final class WPCLI_Console {
 	 */
 	private static function workdir() {
 		return rtrim( ABSPATH, '/' );
+	}
+
+	/**
+	 * PATH for WP-CLI. WP-CLI finds helper programs (mariadb-dump/mysqldump for
+	 * `db export`, mariadb/mysql for `db query` etc.) only through PATH, and the web
+	 * server's PATH may lack /usr/local/bin (e.g. FreeBSD, where those live there).
+	 * Keeps the existing PATH first and appends the standard folders it is missing.
+	 * Override completely with WPCLI_CONSOLE_PATH in wp-config.php.
+	 */
+	private static function child_path( $path ) {
+		if ( defined( 'WPCLI_CONSOLE_PATH' ) ) {
+			return WPCLI_CONSOLE_PATH;
+		}
+		$dirs = array_values( array_filter( explode( ':', (string) $path ), 'strlen' ) );
+		foreach ( [ '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin' ] as $dir ) {
+			if ( ! in_array( $dir, $dirs, true ) ) {
+				$dirs[] = $dir;
+			}
+		}
+		return implode( ':', $dirs );
 	}
 
 	private static function phar() {
@@ -157,6 +178,7 @@ final class WPCLI_Console {
 		// its own (wrong extension_dir -> Phar missing -> WP-CLI cannot start).
 		$env = getenv();
 		unset( $env['PHPRC'] );
+		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '' );
 
 		$proc  = @proc_open( $argv, $spec, $pipes, self::workdir(), $env );
 		if ( ! is_resource( $proc ) ) {
@@ -220,10 +242,19 @@ final class WPCLI_Console {
 		if ( false !== $old_phprc ) {
 			putenv( 'PHPRC' );
 		}
-		$restore = function () use ( $old_cwd, $old_phprc ) {
+		// Same for PATH (see child_path()).
+		$old_path = getenv( 'PATH' );
+		putenv( 'PATH=' . self::child_path( false !== $old_path ? $old_path : '' ) );
+
+		$restore = function () use ( $old_cwd, $old_phprc, $old_path ) {
 			@chdir( $old_cwd );
 			if ( false !== $old_phprc ) {
 				putenv( 'PHPRC=' . $old_phprc );
+			}
+			if ( false !== $old_path ) {
+				putenv( 'PATH=' . $old_path );
+			} else {
+				putenv( 'PATH' );
 			}
 		};
 
