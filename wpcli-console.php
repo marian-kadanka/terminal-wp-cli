@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP-CLI Console
  * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:     1.3.0
+ * Version:     1.3.1
  * Requires PHP: 7.4
  * License:     GPLv2 or later
  *
@@ -75,6 +75,15 @@ final class WPCLI_Console {
 		if ( self::allowed() ) {
 			add_management_page( 'WP-CLI', 'WP-CLI', self::menu_cap(), self::SLUG, [ __CLASS__, 'page' ] );
 		}
+	}
+
+	/**
+	 * HTML-encodes text for element content and quoted attributes. Unlike
+	 * esc_html()/esc_attr(), which return '' for invalid UTF-8, this replaces
+	 * invalid bytes with U+FFFD, so command output and odd file names stay visible.
+	 */
+	private static function h( $text ) {
+		return htmlspecialchars( (string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 	}
 
 	/** Returns a request value only if it is a string without NUL bytes, else ''. */
@@ -435,7 +444,9 @@ final class WPCLI_Console {
 		}
 		nocache_headers();
 		header( 'Content-Type: application/octet-stream' );
-		header( 'Content-Disposition: attachment; filename="' . str_replace( [ '"', "\r", "\n" ], '', basename( $file ) ) . '"' );
+		$name  = basename( $file );
+		$ascii = preg_replace( '/[^\x20-\x7E]|["\\\\]/', '_', $name );   // quoted-string safe: printable ASCII, no " or \
+		header( 'Content-Disposition: attachment; filename="' . $ascii . '"; filename*=UTF-8\'\'' . rawurlencode( $name ) );
 		header( 'Content-Length: ' . filesize( $file ) );
 		header( 'X-Content-Type-Options: nosniff' );
 		readfile( $file );
@@ -460,7 +471,7 @@ final class WPCLI_Console {
 
 		if ( isset( $_POST['wpcli_delete'] ) ) {
 			check_admin_referer( self::NONCE_DELETE );
-			$name = self::req_string( $_POST, 'wpcli_delete' );
+			$name = rawurldecode( self::req_string( $_POST, 'wpcli_delete' ) );   // sent rawurlencode()d
 			$file = self::resolve_file( $name );
 			if ( false === $file ) {
 				$error = 'File not found: ' . $name;
@@ -506,17 +517,17 @@ final class WPCLI_Console {
 				<p>
 					<code>wp</code>
 					<input type="text" name="wpcli_command" class="large-text code" style="width:80%"
-						value="<?php echo esc_attr( $command ); ?>" placeholder="plugin list" autofocus>
+						value="<?php echo self::h( $command ); ?>" placeholder="plugin list" autofocus>
 					<?php submit_button( 'Run', 'primary', 'submit', false ); ?>
 				</p>
 				<p class="description">No STDIN: add <code>--yes</code> to commands that ask for confirmation.</p>
 			</form>
 
 			<?php if ( $error ) : ?>
-				<div class="notice notice-error"><p><?php echo esc_html( $error ); ?></p></div>
+				<div class="notice notice-error"><p><?php echo self::h( $error ); ?></p></div>
 			<?php endif; ?>
 			<?php if ( $notice ) : ?>
-				<div class="notice notice-success"><p><?php echo esc_html( $notice ); ?></p></div>
+				<div class="notice notice-success"><p><?php echo self::h( $notice ); ?></p></div>
 			<?php endif; ?>
 
 			<?php if ( $result ) : ?>
@@ -524,25 +535,25 @@ final class WPCLI_Console {
 				<p>
 					Method: <?php echo esc_html( $result['method'] ); ?><br>
 					<?php if ( ! empty( $result['first'] ) ) : ?>
-						proc_open attempt: <?php echo esc_html( $result['first']['started'] ? 'exit ' . $result['first']['code'] . ( '' !== $result['first']['stderr'] ? ' - ' . trim( $result['first']['stderr'] ) : '' ) : $result['first']['error'] ); ?><br>
+						proc_open attempt: <?php echo self::h( $result['first']['started'] ? 'exit ' . $result['first']['code'] . ( '' !== $result['first']['stderr'] ? ' - ' . trim( $result['first']['stderr'] ) : '' ) : $result['first']['error'] ); ?><br>
 					<?php endif; ?>
 					<?php if ( $result['started'] ) : ?>
 						Exit code: <strong><?php echo (int) $result['code']; ?></strong>
 					<?php else : ?>
-						<strong>Did not run:</strong> <?php echo esc_html( $result['error'] ); ?>
+						<strong>Did not run:</strong> <?php echo self::h( $result['error'] ); ?>
 					<?php endif; ?>
 				</p>
 				<?php if ( $result['started'] ) : ?>
 					<h3>STDOUT</h3>
-					<pre style="background:#1d2327;color:#f0f0f1;padding:12px;overflow:auto;max-height:70vh"><?php echo esc_html( $result['stdout'] ); ?></pre>
+					<pre style="background:#1d2327;color:#f0f0f1;padding:12px;overflow:auto;max-height:70vh"><?php echo self::h( $result['stdout'] ); ?></pre>
 					<?php if ( null !== $result['stderr'] && '' !== $result['stderr'] ) : ?>
 						<h3>STDERR</h3>
-						<pre style="background:#3c1618;color:#f0f0f1;padding:12px;overflow:auto;max-height:40vh"><?php echo esc_html( $result['stderr'] ); ?></pre>
+						<pre style="background:#3c1618;color:#f0f0f1;padding:12px;overflow:auto;max-height:40vh"><?php echo self::h( $result['stderr'] ); ?></pre>
 					<?php endif; ?>
 				<?php endif; ?>
 				<details>
 					<summary>Arguments passed</summary>
-					<pre><?php echo esc_html( implode( "\n", $result['argv'] ) ); ?></pre>
+					<pre><?php echo self::h( implode( "\n", $result['argv'] ) ); ?></pre>
 				</details>
 			<?php endif; ?>
 
@@ -559,7 +570,7 @@ final class WPCLI_Console {
 					);
 					?>
 					<tr>
-						<td><code><?php echo esc_html( $f['name'] ); ?></code></td>
+						<td><code><?php echo self::h( $f['name'] ); ?></code></td>
 						<td style="text-align:right"><?php echo esc_html( size_format( $f['size'], 1 ) ?: '0 B' ); ?></td>
 						<td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $f['mtime'] ) ); ?></td>
 						<td style="white-space:nowrap">
@@ -568,9 +579,9 @@ final class WPCLI_Console {
 								<span class="description">protected</span>
 							<?php else : ?>
 							<form method="post" style="display:inline"
-								onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( 'Permanently delete ' . $f['name'] . '?' ) ); ?>);">
+								onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( 'Permanently delete ' . $f['name'] . '?', JSON_INVALID_UTF8_SUBSTITUTE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) ); ?>);">
 								<?php wp_nonce_field( self::NONCE_DELETE ); ?>
-								<input type="hidden" name="wpcli_delete" value="<?php echo esc_attr( $f['name'] ); ?>">
+								<input type="hidden" name="wpcli_delete" value="<?php echo esc_attr( rawurlencode( $f['name'] ) ); ?>">
 								<button type="submit" class="button button-small button-link-delete">Delete</button>
 							</form>
 							<?php endif; ?>
