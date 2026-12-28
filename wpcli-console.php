@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP-CLI Console
  * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...`.
- * Version:     1.1.0
+ * Version:     1.1.1
  * Requires PHP: 7.4
  * License:     GPLv2 or later
  *
@@ -152,7 +152,13 @@ final class WPCLI_Console {
 	 */
 	private static function run_proc_open( array $argv ) {
 		$spec  = [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
-		$proc  = @proc_open( $argv, $spec, $pipes, self::workdir() );
+		// Same environment as this PHP process, minus PHPRC: when the web server sets
+		// PHPRC to the site's php.ini, the CLI binary would load that ini instead of
+		// its own (wrong extension_dir -> Phar missing -> WP-CLI cannot start).
+		$env = getenv();
+		unset( $env['PHPRC'] );
+
+		$proc  = @proc_open( $argv, $spec, $pipes, self::workdir(), $env );
 		if ( ! is_resource( $proc ) ) {
 			$err = error_get_last();
 			return [ 'started' => false, 'error' => $err ? $err['message'] : 'proc_open() failed' ];
@@ -208,11 +214,24 @@ final class WPCLI_Console {
 		$old_cwd = getcwd();
 		@chdir( self::workdir() );
 
+		// popen() has no env parameter: remove PHPRC from this process for the
+		// duration of the call (see run_proc_open), then put it back.
+		$old_phprc = getenv( 'PHPRC' );
+		if ( false !== $old_phprc ) {
+			putenv( 'PHPRC' );
+		}
+		$restore = function () use ( $old_cwd, $old_phprc ) {
+			@chdir( $old_cwd );
+			if ( false !== $old_phprc ) {
+				putenv( 'PHPRC=' . $old_phprc );
+			}
+		};
+
 		error_clear_last();
 		$h = @popen( $cmd, 'r' );
 		if ( false === $h ) {
 			$err = error_get_last();
-			@chdir( $old_cwd );
+			$restore();
 			return [ 'started' => false, 'error' => $err ? $err['message'] : 'popen() failed', 'cmd' => $cmd ];
 		}
 		$out = '';
@@ -220,7 +239,7 @@ final class WPCLI_Console {
 			$out .= fread( $h, 65536 );
 		}
 		$code = pclose( $h );
-		@chdir( $old_cwd );
+		$restore();
 
 		return [ 'started' => true, 'stdout' => $out, 'stderr' => null, 'code' => $code, 'cmd' => $cmd ];
 	}
