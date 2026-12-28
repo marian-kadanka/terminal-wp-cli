@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP-CLI Console
  * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:     1.4.0
+ * Version:     1.4.1
  * Requires PHP: 7.4
  * License:     GPLv2 or later
  *
@@ -601,7 +601,11 @@ final class WPCLI_Console {
 						value="<?php echo self::h( $command ); ?>" placeholder="plugin list" autofocus>
 					<?php submit_button( 'Run', 'primary', 'submit', false ); ?>
 				</p>
-				<p class="description">No STDIN: add <code>--yes</code> to commands that ask for confirmation.</p>
+				<p class="description">
+					No STDIN: add <code>--yes</code> to commands that ask for confirmation.
+					Command reference:
+					<a href="https://developer.wordpress.org/cli/commands/" target="_blank" rel="noopener noreferrer">WP-CLI Commands (developer.wordpress.org)</a>
+				</p>
 			</form>
 
 			<?php if ( $error ) : ?>
