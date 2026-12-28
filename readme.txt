@@ -5,7 +5,7 @@ Tags: wp-cli, cli, console, terminal, database
 Requires at least: 5.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.8.0
+Stable tag: 1.8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -74,7 +74,7 @@ The working directory is the WordPress root folder. That folder is usually publi
 
 = How are long-running commands handled? =
 
-The command is started in the background by `runner.php` (run with the PHP CLI binary), and the page fetches new output every second. Closing the page does not stop the command; the Stop button does. Output is kept in WordPress's temporary folder (usually the system `/tmp`) and deleted after a day. If the host does not allow starting the command in the background, it runs inside the page request instead, and the server's request time limit applies.
+The command is started in the background by `runner.php` (run with the PHP CLI binary), and the page fetches new output every second. Closing the page does not stop the command; the Stop button does. Output is kept in WordPress's temporary folder (usually the system `/tmp`) and deleted after a day. If the host does not allow starting the command in the background, it runs inside the page request instead: PHP's time limit is lifted, the command keeps running if the browser disconnects, and a short keepalive comment is sent every 10 seconds so the web server's read timeout does not end it. A total request time limit set by the server (for example PHP-FPM's `request_terminate_timeout`) cannot be changed by a plugin and still applies.
 
 = A command asks for confirmation and stops =
 
@@ -94,5 +94,5 @@ The host refuses to start the command. Ask the host whether running PHP CLI comm
 
 == Changelog ==
 
-= 1.8.0 =
+= 1.8.1 =
 * First release on WordPress.org.

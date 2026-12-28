@@ -3,7 +3,7 @@
  * Plugin Name:       Terminal for WP-CLI
  * Plugin URI:        https://kadanka.net/
  * Description:       Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:           1.8.0
+ * Version:           1.8.1
  * Requires at least: 5.3
  * Requires PHP:      7.4
  * Author:            Marian Kadanka
@@ -105,6 +105,13 @@ final class Terminal_WP_CLI {
 	public static function menu() {
 		if ( self::allowed() ) {
 			$hook = add_management_page( 'WP-CLI', 'WP-CLI', self::menu_cap(), self::SLUG, [ __CLASS__, 'page' ] );
+			// Before any output: ask nginx not to buffer this response, so keepalive()
+			// output of a command running inside the request is passed on at once.
+			add_action( 'load-' . $hook, function () {
+				if ( isset( $_POST['wpcli_command'] ) && ! headers_sent() ) {
+					header( 'X-Accel-Buffering: no' );
+				}
+			} );
 			add_action( 'admin_enqueue_scripts', function ( $current ) use ( $hook ) {
 				if ( $current === $hook ) {
 					self::enqueue_job_script();
@@ -337,10 +344,43 @@ final class Terminal_WP_CLI {
 	/* ------------------------------------------------------------------ */
 
 	/**
+	 * Lifts the time limits PHP itself enforces, for a command that runs inside the page
+	 * request (the fallback when no background job can be started):
+	 * - max_execution_time 0 (set_time_limit() and ini_set(), whichever the host allows);
+	 * - ignore_user_abort(): the command is not cut off if the browser disconnects;
+	 * - output buffers are flushed and closed, so keepalive() output reaches the web
+	 *   server at once.
+	 * Limits outside PHP cannot be changed from a plugin: PHP-FPM's
+	 * request_terminate_timeout and the web server's own limit on total request time.
+	 * Read timeouts (nginx fastcgi_read_timeout, Apache ProxyTimeout / FcgidIOTimeout)
+	 * measure the time without any output, so keepalive() prevents those.
+	 */
+	private static function lift_time_limits() {
+		@set_time_limit( 0 );
+		@ini_set( 'max_execution_time', '0' );
+		ignore_user_abort( true );
+		while ( ob_get_level() > 0 && @ob_end_flush() ) {
+			// Flush every buffer level.
+		}
+	}
+
+	/**
+	 * Sends a short HTML comment every 10 seconds while a command runs inside the
+	 * page request, so read timeouts between PHP and the web server do not end it.
+	 */
+	private static function keepalive( &$last ) {
+		if ( time() - $last >= 10 ) {
+			echo "<!-- terminal-wp-cli: command still running -->\n";
+			flush();
+			$last = time();
+		}
+	}
+
+	/**
 	 * Method 1: proc_open() with an argument array - PHP starts the program directly,
 	 * no /bin/sh, no quoting. Captures STDOUT and STDERR separately.
 	 */
-	private static function run_proc_open( array $argv ) {
+	private static function run_proc_open( array $argv, $keepalive = false ) {
 		$spec  = [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
 		// Same environment as this PHP process, minus PHPRC: when the web server sets
 		// PHPRC to the site's php.ini, the CLI binary would load that ini instead of
@@ -362,7 +402,11 @@ final class Terminal_WP_CLI {
 		foreach ( $open as $p ) {
 			stream_set_blocking( $p, false );
 		}
+		$last = time();
 		while ( $open ) {
+			if ( $keepalive ) {
+				self::keepalive( $last );
+			}
 			$read  = array_values( $open );
 			$write = null;
 			$exc   = null;
@@ -393,7 +437,7 @@ final class Terminal_WP_CLI {
 	 * Method 2: popen() with a command string (runs through /bin/sh).
 	 * Only arguments that need it are quoted. Captures STDOUT only.
 	 */
-	private static function run_popen( array $argv ) {
+	private static function run_popen( array $argv, $keepalive = false ) {
 		$parts = [];
 		foreach ( $argv as $a ) {
 			$parts[] = preg_match( '~^[A-Za-z0-9_./=:,@%+-]+$~', $a ) ? $a : escapeshellarg( $a );
@@ -434,9 +478,23 @@ final class Terminal_WP_CLI {
 			$restore();
 			return [ 'started' => false, 'error' => $err ? $err['message'] : 'popen() failed', 'cmd' => $cmd ];
 		}
-		$out = '';
+		$out  = '';
+		$last = time();
+		stream_set_blocking( $h, false );
 		while ( ! feof( $h ) ) {
-			$out .= fread( $h, 65536 );
+			if ( $keepalive ) {
+				self::keepalive( $last );
+			}
+			$read  = [ $h ];
+			$write = null;
+			$exc   = null;
+			if ( false === @stream_select( $read, $write, $exc, 1 ) ) {
+				break;
+			}
+			$chunk = fread( $h, 65536 );
+			if ( false !== $chunk ) {
+				$out .= $chunk;
+			}
 		}
 		$code = pclose( $h );
 		$restore();
@@ -463,9 +521,9 @@ final class Terminal_WP_CLI {
 		$argv   = self::build_argv( $args );
 		$prefix = self::wpcli_prefix( self::wpcli()['path'] );
 
-		@set_time_limit( 0 );
+		self::lift_time_limits();
 
-		$r           = self::run_proc_open( $argv );
+		$r           = self::run_proc_open( $argv, true );
 		$r['method'] = 'proc_open (no shell)';
 		$r['argv']   = $argv;
 
@@ -480,7 +538,7 @@ final class Terminal_WP_CLI {
 		}
 		if ( $exec_failed ) {
 			$first        = $r;
-			$r            = self::run_popen( $argv );
+			$r            = self::run_popen( $argv, true );
 			$r['method']  = 'popen (via /bin/sh, STDERR not captured)';
 			$r['argv']    = $argv;
 			$r['first']   = $first;
@@ -1081,7 +1139,7 @@ JS
 				<h2>Result</h2>
 				<p>
 					<?php if ( ! empty( $result['background_error'] ) ) : ?>
-						Could not start a background job (<?php echo self::h( $result['background_error'] ); ?>), so the command ran inside this page request; long commands can hit the request timeout.<br>
+						Could not start a background job (<?php echo self::h( $result['background_error'] ); ?>), so the command ran inside this page request, with PHP's time limit lifted and keepalive output every 10 s. A total request time limit set by the server can still end it.<br>
 					<?php endif; ?>
 					Method: <?php echo esc_html( $result['method'] ); ?><br>
 					<?php if ( ! empty( $result['first'] ) ) : ?>
