@@ -3,7 +3,7 @@
  * Plugin Name:       Terminal for WP-CLI
  * Plugin URI:        https://kadanka.net/
  * Description:       Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:           1.7.0
+ * Version:           1.8.0
  * Requires at least: 5.3
  * Requires PHP:      7.4
  * Author:            Marian Kadanka
@@ -17,6 +17,12 @@
  * Access: WordPress administrators only (users with the administrator role);
  * on multisite, super administrators only. Disabled entirely when
  * DISALLOW_FILE_MODS is true (WP-CLI can install and change code).
+ *
+ * Long commands: each command runs as a background job (runner.php, started with the
+ * PHP CLI binary), so it is not cut off by PHP's or the web server's request timeout.
+ * The page polls the job with AJAX and shows the output as it arrives; a Stop button
+ * ends it. If the job cannot be started in the background, the command runs inside
+ * the page request as before (subject to the request timeouts).
  *
  * Audit log: every command, delete, download, refused access and failed
  * nonce check is written with error_log() to the host's server log, one line
@@ -53,6 +59,7 @@ final class Terminal_WP_CLI {
 	const NONCE_DOWNLOAD = 'terminal_wp_cli_download';
 	const NONCE_DELETE   = 'terminal_wp_cli_delete';
 	const NONCE_INSTALL  = 'terminal_wp_cli_install';
+	const NONCE_JOB      = 'terminal_wp_cli_job';
 
 	// Official WP-CLI stable build and its checksum (WP-CLI install instructions:
 	// https://make.wordpress.org/cli/handbook/guides/installing/).
@@ -63,6 +70,9 @@ final class Terminal_WP_CLI {
 		add_action( 'admin_menu', [ __CLASS__, 'menu' ] );
 		// Download goes through wp-admin/admin-post.php so headers can be sent before any admin HTML.
 		add_action( 'admin_post_terminal_wp_cli_download', [ __CLASS__, 'download' ] );
+		// Background jobs: output polling and Stop (logged-in users only; no _nopriv hooks).
+		add_action( 'wp_ajax_terminal_wp_cli_poll', [ __CLASS__, 'ajax_poll' ] );
+		add_action( 'wp_ajax_terminal_wp_cli_stop', [ __CLASS__, 'ajax_stop' ] );
 	}
 
 	/**
@@ -94,7 +104,12 @@ final class Terminal_WP_CLI {
 
 	public static function menu() {
 		if ( self::allowed() ) {
-			add_management_page( 'WP-CLI', 'WP-CLI', self::menu_cap(), self::SLUG, [ __CLASS__, 'page' ] );
+			$hook = add_management_page( 'WP-CLI', 'WP-CLI', self::menu_cap(), self::SLUG, [ __CLASS__, 'page' ] );
+			add_action( 'admin_enqueue_scripts', function ( $current ) use ( $hook ) {
+				if ( $current === $hook ) {
+					self::enqueue_job_script();
+				}
+			} );
 		}
 	}
 
@@ -429,21 +444,24 @@ final class Terminal_WP_CLI {
 		return [ 'started' => true, 'stdout' => $out, 'stderr' => null, 'code' => $code, 'cmd' => $cmd ];
 	}
 
-	private static function run( array $args ) {
-		$prefix = self::wpcli_prefix( self::wpcli()['path'] );
-		$argv   = array_merge( $prefix, $args );
+	/** Full command line for WP-CLI: prefix (php + phar, or the wp command) + arguments + --path. */
+	private static function build_argv( array $args ) {
+		$argv = array_merge( self::wpcli_prefix( self::wpcli()['path'] ), $args );
 
 		// Point WP-CLI at this site unless --path was given:
-		$has_path = false;
 		foreach ( $args as $a ) {
 			if ( 0 === strpos( $a, '--path=' ) ) {
-				$has_path = true;
-				break;
+				return $argv;
 			}
 		}
-		if ( ! $has_path ) {
-			$argv[] = '--path=' . rtrim( ABSPATH, '/' );
-		}
+		$argv[] = '--path=' . rtrim( ABSPATH, '/' );
+		return $argv;
+	}
+
+	/** Runs a command inside this page request and waits for it (fallback for start_job()). */
+	private static function run( array $args ) {
+		$argv   = self::build_argv( $args );
+		$prefix = self::wpcli_prefix( self::wpcli()['path'] );
 
 		@set_time_limit( 0 );
 
@@ -468,6 +486,224 @@ final class Terminal_WP_CLI {
 			$r['first']   = $first;
 		}
 		return $r;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Background jobs                                                      */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Folder for job output: WordPress's temp folder (get_temp_dir(), usually the
+	 * system /tmp) + a per-site name. Each job gets a subfolder with a random 32-character
+	 * name. Output can contain secrets, so files are created 0600 and the folder 0700.
+	 */
+	private static function jobs_dir() {
+		return rtrim( get_temp_dir(), '/' ) . '/terminal-wp-cli-' . substr( wp_hash( 'terminal-wp-cli-jobs' ), 0, 12 );
+	}
+
+	/** Job folder for a job ID, or '' when the ID is malformed or the job does not exist. */
+	private static function job_dir( $id ) {
+		if ( 1 !== preg_match( '/^[a-f0-9]{32}$/', (string) $id ) ) {
+			return '';
+		}
+		$dir = self::jobs_dir() . '/' . $id;
+		return is_dir( $dir ) ? $dir : '';
+	}
+
+	/** Deletes job folders older than a day. */
+	private static function cleanup_jobs() {
+		$base = self::jobs_dir();
+		foreach ( (array) @scandir( $base ) as $id ) {
+			$dir = $base . '/' . $id;
+			if ( 1 === preg_match( '/^[a-f0-9]{32}$/', $id ) && is_dir( $dir ) && @filemtime( $dir ) < time() - DAY_IN_SECONDS ) {
+				foreach ( (array) @scandir( $dir ) as $f ) {
+					if ( '.' !== $f && '..' !== $f ) {
+						@unlink( $dir . '/' . $f );
+					}
+				}
+				@rmdir( $dir );
+			}
+		}
+	}
+
+	/**
+	 * Starts a command as a background job: `php runner.php spawn <job dir> -- <argv>`.
+	 * runner.php starts a detached copy of itself and exits; this waits only for that.
+	 *
+	 * @return array [ 'ok' => bool, 'job' => id, 'argv' => array, 'error' => string ]
+	 */
+	private static function start_job( array $args ) {
+		$argv = self::build_argv( $args );
+		$base = self::jobs_dir();
+		if ( ! is_dir( $base ) && ! @mkdir( $base, 0700, true ) ) {
+			return [ 'ok' => false, 'argv' => $argv, 'error' => 'Could not create ' . $base ];
+		}
+		if ( ! is_file( $base . '/index.php' ) ) {
+			@file_put_contents( $base . '/index.php', "<?php\n// Silence is golden.\n" );   // in case the temp folder is web-accessible
+		}
+		$id  = bin2hex( random_bytes( 16 ) );
+		$dir = $base . '/' . $id;
+		if ( ! @mkdir( $dir, 0700 ) ) {
+			return [ 'ok' => false, 'argv' => $argv, 'error' => 'Could not create ' . $dir ];
+		}
+		$old_umask = umask( 0077 );   // output files readable by the site user only
+		file_put_contents( $dir . '/started', (string) time() );
+		file_put_contents( $dir . '/args.json', wp_json_encode( self::redact( $args ) ) );
+
+		$env = getenv();
+		unset( $env['PHPRC'] );
+		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '' );
+
+		$cmd  = array_merge( [ self::php_bin(), __DIR__ . '/runner.php', 'spawn', $dir, '--' ], $argv );
+		$spec = [ 0 => [ 'pipe', 'r' ], 1 => [ 'file', $dir . '/runner.log', 'a' ], 2 => [ 'file', $dir . '/runner.log', 'a' ] ];
+		$proc = @proc_open( $cmd, $spec, $pipes, self::workdir(), $env );
+		umask( $old_umask );
+		if ( ! is_resource( $proc ) ) {
+			$err = error_get_last();
+			return [ 'ok' => false, 'argv' => $argv, 'error' => $err ? $err['message'] : 'proc_open() failed' ];
+		}
+		fclose( $pipes[0] );
+		$spawn_code = proc_close( $proc );   // "spawn" exits right after starting the job
+
+		// The job writes "pid" (or "exit" on failure) within moments of starting.
+		for ( $i = 0; $i < 40 && ! is_file( $dir . '/pid' ) && ! is_file( $dir . '/exit' ); $i++ ) {
+			usleep( 100000 );
+		}
+		if ( ! is_file( $dir . '/pid' ) && ! is_file( $dir . '/exit' ) ) {
+			$log = (string) @file_get_contents( $dir . '/runner.log' );
+			return [ 'ok' => false, 'argv' => $argv, 'error' => 'The background runner did not start (exit code ' . (int) $spawn_code . ')' . ( '' !== trim( $log ) ? ': ' . trim( $log ) : '' ) ];
+		}
+		return [ 'ok' => true, 'job' => $id, 'argv' => $argv, 'error' => '' ];
+	}
+
+	/** Checks the request for an allowed user and a valid job nonce; sends a JSON error otherwise. */
+	private static function ajax_guard() {
+		if ( ! self::allowed() ) {
+			self::log( 'forbidden', [ 'for' => 'job' ] );
+			wp_send_json_error( [ 'message' => 'Forbidden' ], 403 );
+		}
+		if ( ! wp_verify_nonce( self::req_string( $_REQUEST, '_wpnonce' ), self::NONCE_JOB ) ) {
+			self::log( 'bad_nonce', [ 'for' => self::NONCE_JOB ] );
+			wp_send_json_error( [ 'message' => 'The page has expired. Reload it.' ], 403 );
+		}
+		$dir = self::job_dir( self::req_string( $_REQUEST, 'job' ) );
+		if ( '' === $dir ) {
+			wp_send_json_error( [ 'message' => 'Job not found.' ], 404 );
+		}
+		return $dir;
+	}
+
+	/** Reads up to $max new bytes of a job output file from $offset. */
+	private static function read_from( $file, $offset, $max ) {
+		$size = (int) @filesize( $file );
+		if ( $offset >= $size ) {
+			return [ '', $offset ];
+		}
+		$data = (string) @file_get_contents( $file, false, null, $offset, $max );
+		return [ $data, $offset + strlen( $data ) ];
+	}
+
+	/**
+	 * AJAX: new output since the given offsets, and whether the job has finished.
+	 * Output is sent in pieces of at most 512 KB per poll.
+	 */
+	public static function ajax_poll() {
+		$dir = self::ajax_guard();
+		list( $out, $out_off ) = self::read_from( $dir . '/stdout', max( 0, (int) self::req_string( $_REQUEST, 'out' ) ), 524288 );
+		list( $err, $err_off ) = self::read_from( $dir . '/stderr', max( 0, (int) self::req_string( $_REQUEST, 'err' ) ), 524288 );
+
+		$done = is_file( $dir . '/exit' );
+		$code = $done ? (int) file_get_contents( $dir . '/exit' ) : null;
+		$more = (int) @filesize( $dir . '/stdout' ) > $out_off || (int) @filesize( $dir . '/stderr' ) > $err_off;
+
+		// Log the end of the job once, on the first poll that sees it finished.
+		if ( $done && ! is_file( $dir . '/logged' ) ) {
+			@touch( $dir . '/logged' );
+			self::log( 'run_end', [
+				'job'    => basename( $dir ),
+				'args'   => json_decode( (string) @file_get_contents( $dir . '/args.json' ), true ),
+				'method' => 'background job',
+				'exit'   => $code,
+			] );
+		}
+
+		wp_send_json_success( [
+			// wp_send_json() replaces invalid UTF-8 so the JSON stays valid.
+			'out'     => $out,
+			'err'     => $err,
+			'out_off' => $out_off,
+			'err_off' => $err_off,
+			'done'    => $done && ! $more,
+			'exit'    => $code,
+			'elapsed' => time() - (int) @file_get_contents( $dir . '/started' ),
+		] );
+	}
+
+	/** AJAX: Stop button. Sends SIGTERM to the WP-CLI process of the job. */
+	public static function ajax_stop() {
+		$dir = self::ajax_guard();
+		$pid = (int) @file_get_contents( $dir . '/pid' );
+		if ( $pid < 2 || is_file( $dir . '/exit' ) ) {
+			wp_send_json_error( [ 'message' => 'The job is not running.' ] );
+		}
+		if ( function_exists( 'posix_kill' ) ) {
+			$ok = posix_kill( $pid, 15 );
+		} else {
+			$r  = self::run_proc_open( [ 'kill', '-TERM', (string) $pid ] );
+			$ok = $r['started'] && 0 === $r['code'];
+		}
+		self::log( 'stop', [ 'job' => basename( $dir ), 'pid' => $pid, 'result' => $ok ? 'signal_sent' : 'failed' ] );
+		$ok ? wp_send_json_success() : wp_send_json_error( [ 'message' => 'Could not stop the process ' . $pid . '.' ] );
+	}
+
+	/** Script for the job output: polls ajax_poll every second and appends the output. */
+	private static function enqueue_job_script() {
+		wp_register_script( 'terminal-wp-cli-job', false, [], '1.8.0', true );
+		wp_enqueue_script( 'terminal-wp-cli-job' );
+		wp_add_inline_script( 'terminal-wp-cli-job', <<<'JS'
+(function () {
+	var box = document.getElementById('terminal-wp-cli-job');
+	if (!box) { return; }
+	var job = box.dataset.job, nonce = box.dataset.nonce, url = box.dataset.ajax;
+	var out = document.getElementById('terminal-wp-cli-out'), err = document.getElementById('terminal-wp-cli-err');
+	var errWrap = document.getElementById('terminal-wp-cli-err-wrap'), status = document.getElementById('terminal-wp-cli-status');
+	var stop = document.getElementById('terminal-wp-cli-stop');
+	var outOff = 0, errOff = 0, failures = 0;
+
+	function post(action, extra) {
+		var body = new URLSearchParams(Object.assign({ action: action, job: job, _wpnonce: nonce }, extra || {}));
+		return fetch(url, { method: 'POST', credentials: 'same-origin', body: body }).then(function (r) { return r.json(); });
+	}
+	function poll() {
+		post('terminal_wp_cli_poll', { out: outOff, err: errOff }).then(function (res) {
+			if (!res.success) { status.textContent = (res.data && res.data.message) || 'Error'; stop.hidden = true; return; }
+			var d = res.data; failures = 0;
+			if (d.out) { out.textContent += d.out; out.scrollTop = out.scrollHeight; }
+			if (d.err) { err.textContent += d.err; errWrap.hidden = false; }
+			outOff = d.out_off; errOff = d.err_off;
+			if (d.done) {
+				status.textContent = 'Finished after ' + d.elapsed + ' s, exit code ' + d.exit;
+				stop.hidden = true;
+			} else {
+				status.textContent = 'Running… ' + d.elapsed + ' s';
+				setTimeout(poll, 1000);
+			}
+		}).catch(function () {
+			failures++;
+			status.textContent = 'Connection problem, retrying (' + failures + ')…';
+			setTimeout(poll, Math.min(10000, 1000 * failures));
+		});
+	}
+	stop.addEventListener('click', function () {
+		stop.disabled = true;
+		post('terminal_wp_cli_stop').then(function (res) {
+			if (!res.success) { alert((res.data && res.data.message) || 'Could not stop the job.'); stop.disabled = false; }
+		});
+	});
+	poll();
+})();
+JS
+		);
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -699,10 +935,13 @@ final class Terminal_WP_CLI {
 
 		$php     = self::php_bin();
 		$wpcli   = self::wpcli();
+		$job     = null;
 		$command = '';
 		$result  = null;
 		$error   = '';
 		$notice  = '';
+
+		self::cleanup_jobs();
 
 		if ( isset( $_POST['terminal_wp_cli_install'] ) ) {
 			self::verify_nonce( self::NONCE_INSTALL );
@@ -754,13 +993,21 @@ final class Terminal_WP_CLI {
 					// Logged before running, so an attempt is recorded even if the
 					// request dies (timeout) before the command finishes.
 					self::log( 'run', [ 'args' => self::redact( $args ) ] );
-					$result = self::run( $args );
-					self::log( 'run_end', [
-						'args'   => self::redact( $args ),
-						'method' => $result['method'],
-						'exit'   => $result['started'] ? (int) $result['code'] : null,
-						'error'  => $result['started'] ? '' : (string) $result['error'],
-					] );
+					$job = self::start_job( $args );
+					if ( $job['ok'] ) {
+						self::log( 'run_background', [ 'job' => $job['job'] ] );
+					} else {
+						// Background start failed: run inside this request (request timeouts apply).
+						self::log( 'run_background', [ 'result' => 'failed', 'error' => $job['error'] ] );
+						$result = self::run( $args );
+						$result['background_error'] = $job['error'];
+						self::log( 'run_end', [
+							'args'   => self::redact( $args ),
+							'method' => $result['method'],
+							'exit'   => $result['started'] ? (int) $result['code'] : null,
+							'error'  => $result['started'] ? '' : (string) $result['error'],
+						] );
+					}
 				}
 			}
 		}
@@ -805,9 +1052,37 @@ final class Terminal_WP_CLI {
 				<div class="notice notice-success"><p><?php echo self::h( $notice ); ?></p></div>
 			<?php endif; ?>
 
+			<?php if ( $job && $job['ok'] ) : ?>
+				<h2>Result</h2>
+				<div id="terminal-wp-cli-job"
+					data-job="<?php echo esc_attr( $job['job'] ); ?>"
+					data-nonce="<?php echo esc_attr( wp_create_nonce( self::NONCE_JOB ) ); ?>"
+					data-ajax="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>">
+					<p>
+						Method: background job (not limited by the request timeout)<br>
+						<strong id="terminal-wp-cli-status">Starting…</strong>
+						<button type="button" class="button button-small" id="terminal-wp-cli-stop">Stop</button>
+					</p>
+					<h3>STDOUT</h3>
+					<pre id="terminal-wp-cli-out" style="background:#1d2327;color:#f0f0f1;padding:12px;overflow:auto;max-height:70vh;min-height:3em"></pre>
+					<div id="terminal-wp-cli-err-wrap" hidden>
+						<h3>STDERR</h3>
+						<pre id="terminal-wp-cli-err" style="background:#3c1618;color:#f0f0f1;padding:12px;overflow:auto;max-height:40vh"></pre>
+					</div>
+					<noscript><p>JavaScript is needed to show the output of background jobs.</p></noscript>
+				</div>
+				<details>
+					<summary>Arguments passed</summary>
+					<pre><?php echo self::h( implode( "\n", $job['argv'] ) ); ?></pre>
+				</details>
+			<?php endif; ?>
+
 			<?php if ( $result ) : ?>
 				<h2>Result</h2>
 				<p>
+					<?php if ( ! empty( $result['background_error'] ) ) : ?>
+						Could not start a background job (<?php echo self::h( $result['background_error'] ); ?>), so the command ran inside this page request; long commands can hit the request timeout.<br>
+					<?php endif; ?>
 					Method: <?php echo esc_html( $result['method'] ); ?><br>
 					<?php if ( ! empty( $result['first'] ) ) : ?>
 						proc_open attempt: <?php echo self::h( $result['first']['started'] ? 'exit ' . $result['first']['code'] . ( '' !== $result['first']['stderr'] ? ' - ' . trim( $result['first']['stderr'] ) : '' ) : $result['first']['error'] ); ?><br>

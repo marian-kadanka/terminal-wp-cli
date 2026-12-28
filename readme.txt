@@ -5,7 +5,7 @@ Tags: wp-cli, cli, console, terminal, database
 Requires at least: 5.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.7.0
+Stable tag: 1.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,6 +18,7 @@ Terminal for WP-CLI adds a page under **Tools > WP-CLI** where administrators ca
 = Features =
 
 * Type a command with or without the leading `wp`, e.g. `plugin list` or `wp db export`.
+* Long commands do not time out: each command runs as a background job, independent of PHP's and the web server's request time limits. Output appears while the command runs, and a Stop button ends it.
 * Output and error output (STDOUT and STDERR) are shown separately, together with the exit code.
 * Uses the host's own `wp` command when there is one. Otherwise the "Download WP-CLI" button downloads the official build, verifies its SHA-512 checksum and saves it to `wp-content/uploads/terminal-wp-cli/`. A downloaded copy is used in preference to the host's `wp`.
 * Commands run without a shell: arguments are passed to PHP directly with `proc_open()`. If the host refuses that, the plugin falls back to `popen()` with every unsafe argument quoted.
@@ -71,6 +72,10 @@ The first one found of: `TERMINAL_WP_CLI_PHAR` from `wp-config.php`; the copy do
 
 The working directory is the WordPress root folder. That folder is usually public, so delete dumps after downloading them, or write them elsewhere with an absolute path (`wp db export /path/outside/webroot/backup.sql`).
 
+= How are long-running commands handled? =
+
+The command is started in the background by `runner.php` (run with the PHP CLI binary), and the page fetches new output every second. Closing the page does not stop the command; the Stop button does. Output is kept in WordPress's temporary folder (usually the system `/tmp`) and deleted after a day. If the host does not allow starting the command in the background, it runs inside the page request instead, and the server's request time limit applies.
+
 = A command asks for confirmation and stops =
 
 Commands get no keyboard input. Add `--yes` to commands that ask for confirmation.
@@ -89,5 +94,5 @@ The host refuses to start the command. Ask the host whether running PHP CLI comm
 
 == Changelog ==
 
-= 1.7.0 =
+= 1.8.0 =
 * First release on WordPress.org.
