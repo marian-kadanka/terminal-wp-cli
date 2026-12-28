@@ -5,11 +5,11 @@ Tags: wp-cli, cli, console, terminal, database
 Requires at least: 5.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.6.0
+Stable tag: 1.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Run WP-CLI commands from the WordPress admin (Tools > WP-CLI). One-click WP-CLI download, file list with download and delete, audit log.
+Run WP-CLI commands from the WordPress admin (Tools > WP-CLI). Uses the host's WP-CLI or a one-click download; file list; audit log.
 
 == Description ==
 
@@ -19,7 +19,7 @@ Terminal for WP-CLI adds a page under **Tools > WP-CLI** where administrators ca
 
 * Type a command with or without the leading `wp`, e.g. `plugin list` or `wp db export`.
 * Output and error output (STDOUT and STDERR) are shown separately, together with the exit code.
-* WP-CLI does not have to be installed on the server: the "Download WP-CLI" button downloads the official build, verifies its SHA-512 checksum and saves it in the plugin's folder.
+* Uses the host's own `wp` command when there is one. Otherwise the "Download WP-CLI" button downloads the official build, verifies its SHA-512 checksum and saves it to `wp-content/uploads/terminal-wp-cli/`. A downloaded copy is used in preference to the host's `wp`.
 * Commands run without a shell: arguments are passed to PHP directly with `proc_open()`. If the host refuses that, the plugin falls back to `popen()` with every unsafe argument quoted.
 * File list of the WordPress root folder, newest first, with Download and Delete. WordPress core files and server configuration files (`wp-config.php`, `index.php`, `wp-*.php`, `.htaccess`, `.user.ini`, `php.ini` and others) cannot be deleted.
 * Link to the [WP-CLI command reference](https://developer.wordpress.org/cli/commands/).
@@ -53,15 +53,19 @@ WP-CLI's source code: [github.com/wp-cli/wp-cli-bundle](https://github.com/wp-cl
 
 1. Upload the `terminal-wp-cli` folder to `/wp-content/plugins/`, or install the zip via Plugins > Add New > Upload Plugin.
 2. Activate the plugin.
-3. Open Tools > WP-CLI and click "Download WP-CLI".
+3. Open Tools > WP-CLI. If the page shows "WP-CLI: not found" (the host has no `wp` command), click "Download WP-CLI".
 
 Optional settings, in `wp-config.php`:
 
 * `define( 'TERMINAL_WP_CLI_PHP', '/usr/bin/php' );` – PHP CLI binary to use. Default: `/usr/phpXY/bin/php` matching the site's PHP version if it exists, otherwise `php` from PATH.
-* `define( 'TERMINAL_WP_CLI_PHAR', '/path/to/wp-cli.phar' );` – WP-CLI to use instead of the downloaded one (for example the host's own `wp`).
+* `define( 'TERMINAL_WP_CLI_PHAR', '/path/to/wp-cli.phar' );` – WP-CLI to use, overriding both the downloaded copy and the host's `wp`.
 * `define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );` – PATH given to WP-CLI. Default: the server's PATH plus the standard system folders.
 
 == Frequently Asked Questions ==
+
+= Which WP-CLI does the plugin run? =
+
+The first one found of: `TERMINAL_WP_CLI_PHAR` from `wp-config.php`; the copy downloaded with the "Download WP-CLI" button; the host's own `wp` command; `wp-cli.phar` placed manually in the folder above WordPress or in the WordPress folder. The page shows which one is used.
 
 = Where do files created by commands go? =
 
@@ -85,5 +89,5 @@ The host refuses to start the command. Ask the host whether running PHP CLI comm
 
 == Changelog ==
 
-= 1.6.0 =
+= 1.7.0 =
 * First release on WordPress.org.

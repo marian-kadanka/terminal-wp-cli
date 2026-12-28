@@ -3,7 +3,7 @@
  * Plugin Name:       Terminal for WP-CLI
  * Plugin URI:        https://kadanka.net/
  * Description:       Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:           1.6.0
+ * Version:           1.7.0
  * Requires at least: 5.3
  * Requires PHP:      7.4
  * Author:            Marian Kadanka
@@ -29,14 +29,16 @@
  *
  * Defaults when not defined:
  *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from PATH.
- *   PHAR: wp-cli.phar in this plugin's folder (installed with the "Download WP-CLI"
- *         button), else in the folder above the WordPress root, else in the WordPress root.
+ *   WP-CLI, first found of: TERMINAL_WP_CLI_PHAR; the copy downloaded with the
+ *         "Download WP-CLI" button; the host's own `wp` command; wp-cli.phar in the
+ *         folder above the WordPress root or in the WordPress root. See wpcli().
  *
  * WP-CLI is not bundled. The "Download WP-CLI" button on the plugin's page downloads
  * the current official build from
  *   https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
  * checks it against the published SHA-512 checksum (wp-cli.phar.sha512 from the same
- * location) and saves it as wp-cli.phar in this plugin's folder. See install_phar().
+ * location) and saves it as wp-content/uploads/terminal-wp-cli/wp-cli.phar (outside the
+ * plugin folder, which WordPress deletes on every plugin update). See install_phar().
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -154,22 +156,100 @@ final class Terminal_WP_CLI {
 		return implode( ':', $dirs );
 	}
 
-	private static function phar() {
-		if ( defined( 'TERMINAL_WP_CLI_PHAR' ) ) {
-			return TERMINAL_WP_CLI_PHAR;
+	/**
+	 * Folder for the downloaded WP-CLI: wp-content/uploads/terminal-wp-cli (on multisite,
+	 * the main site's uploads folder, so all sites share one copy). Not the plugin folder:
+	 * WordPress deletes that on every plugin update.
+	 */
+	private static function download_dir() {
+		$switched = false;
+		if ( is_multisite() && ! is_main_site() ) {
+			switch_to_blog( get_main_site_id() );
+			$switched = true;
 		}
-		$root = rtrim( ABSPATH, '/' );
-		$candidates = [
-			__DIR__ . '/wp-cli.phar',           // installed by the Download WP-CLI button
-			dirname( $root ) . '/wp-cli.phar',  // folder above the WordPress root
-			$root . '/wp-cli.phar',             // WordPress root
-		];
-		foreach ( $candidates as $candidate ) {
-			if ( @is_file( $candidate ) ) {
+		$uploads = wp_upload_dir( null, false );
+		if ( $switched ) {
+			restore_current_blog();
+		}
+		return rtrim( $uploads['basedir'], '/' ) . '/terminal-wp-cli';
+	}
+
+	/** Path of the downloaded copy (may not exist yet). */
+	private static function downloaded_phar() {
+		return self::download_dir() . '/wp-cli.phar';
+	}
+
+	/**
+	 * The host's own `wp` command, as an absolute path, or ''.
+	 * 1. Looks for an executable `wp` in the PATH given to WP-CLI (see child_path()).
+	 * 2. If PHP cannot see it there (open_basedir can hide those folders), asks the
+	 *    shell with `command -v wp`. That result is cached for an hour, so the page
+	 *    does not start a process on every load.
+	 */
+	private static function host_wp() {
+		foreach ( explode( ':', self::child_path( (string) getenv( 'PATH' ) ) ) as $dir ) {
+			$candidate = rtrim( $dir, '/' ) . '/wp';
+			if ( '' !== $dir && @is_file( $candidate ) && @is_executable( $candidate ) ) {
 				return $candidate;
 			}
 		}
-		return '';
+
+		$cached = get_site_transient( 'terminal_wp_cli_host_wp' );
+		if ( false !== $cached ) {
+			return (string) $cached;
+		}
+		$found = '';
+		$probe = self::run_proc_open( [ '/bin/sh', '-c', 'command -v wp' ] );
+		if ( $probe['started'] && 0 === $probe['code'] ) {
+			$line = trim( (string) strtok( $probe['stdout'], "\n" ) );
+			if ( 1 === preg_match( '~^/[^\0]+$~', $line ) ) {
+				$found = $line;
+			}
+		}
+		set_site_transient( 'terminal_wp_cli_host_wp', $found, HOUR_IN_SECONDS );
+		return $found;
+	}
+
+	/**
+	 * Which WP-CLI to run, first found of:
+	 * 1. TERMINAL_WP_CLI_PHAR from wp-config.php
+	 * 2. the copy downloaded with the "Download WP-CLI" button
+	 * 3. the host's own `wp` command
+	 * 4. wp-cli.phar placed manually in the folder above the WordPress root, or in the root
+	 *
+	 * @return array{path:string, source:string} path is '' when none was found.
+	 */
+	private static function wpcli() {
+		if ( defined( 'TERMINAL_WP_CLI_PHAR' ) ) {
+			return [ 'path' => (string) TERMINAL_WP_CLI_PHAR, 'source' => 'TERMINAL_WP_CLI_PHAR in wp-config.php' ];
+		}
+		if ( @is_file( self::downloaded_phar() ) ) {
+			return [ 'path' => self::downloaded_phar(), 'source' => 'downloaded copy' ];
+		}
+		$host = self::host_wp();
+		if ( '' !== $host ) {
+			return [ 'path' => $host, 'source' => "host's own wp command" ];
+		}
+		$root = rtrim( ABSPATH, '/' );
+		foreach ( [ dirname( $root ) . '/wp-cli.phar', $root . '/wp-cli.phar' ] as $candidate ) {
+			if ( @is_file( $candidate ) ) {
+				return [ 'path' => $candidate, 'source' => 'wp-cli.phar placed manually' ];
+			}
+		}
+		return [ 'path' => '', 'source' => '' ];
+	}
+
+	/**
+	 * Start of the command line for a WP-CLI file. A PHP file or phar (the official
+	 * build starts with `#!/usr/bin/env php`) is run with the configured PHP binary,
+	 * so the PHPRC/PATH handling applies. Anything else, e.g. a host's shell wrapper
+	 * script, or a file PHP may not read because of open_basedir, is run directly.
+	 */
+	private static function wpcli_prefix( $path ) {
+		$head = (string) @file_get_contents( $path, false, null, 0, 256 );
+		$php  = 0 === strpos( $head, '<?php' )
+			|| 1 === preg_match( '~^#![^\n]*\bphp[0-9.]*\s*(\n|$)~', $head );
+		return $php ? [ self::php_bin(), $path ] : [ $path ];
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -350,7 +430,8 @@ final class Terminal_WP_CLI {
 	}
 
 	private static function run( array $args ) {
-		$argv = array_merge( [ self::php_bin(), self::phar() ], $args );
+		$prefix = self::wpcli_prefix( self::wpcli()['path'] );
+		$argv   = array_merge( $prefix, $args );
 
 		// Point WP-CLI at this site unless --path was given:
 		$has_path = false;
@@ -376,7 +457,7 @@ final class Terminal_WP_CLI {
 		// exited 127: a side-effect-free probe (`wp --version`) tells them apart.
 		$exec_failed = ! $r['started'];
 		if ( ! $exec_failed && 127 === $r['code'] && '' === $r['stdout'] ) {
-			$probe       = self::run_proc_open( [ self::php_bin(), self::phar(), '--version' ] );
+			$probe       = self::run_proc_open( array_merge( $prefix, [ '--version' ] ) );
 			$exec_failed = ! $probe['started'] || ( 127 === $probe['code'] && '' === $probe['stdout'] );
 		}
 		if ( $exec_failed ) {
@@ -540,7 +621,7 @@ final class Terminal_WP_CLI {
 	/* ------------------------------------------------------------------ */
 
 	/**
-	 * Downloads the current wp-cli.phar into this plugin's folder.
+	 * Downloads the current wp-cli.phar into wp-content/uploads/terminal-wp-cli/.
 	 * 1. Downloads PHAR_URL to a temporary file (WordPress download_url()).
 	 * 2. Downloads the published SHA-512 checksum and compares it with the file.
 	 * 3. Moves the file into place as wp-cli.phar (rename, so a half-written file
@@ -569,12 +650,20 @@ final class Terminal_WP_CLI {
 			return [ 'ok' => false, 'message' => 'The downloaded file does not match the published SHA-512 checksum. Not installed.' ];
 		}
 
-		$target  = __DIR__ . '/wp-cli.phar';
-		$partial = __DIR__ . '/wp-cli.phar.part';
+		$dir = self::download_dir();
+		if ( ! wp_mkdir_p( $dir ) ) {
+			@unlink( $tmp );
+			return [ 'ok' => false, 'message' => 'Could not create the folder ' . $dir ];
+		}
+		if ( ! @is_file( $dir . '/index.php' ) ) {
+			@file_put_contents( $dir . '/index.php', "<?php\n// Silence is golden.\n" );   // no directory listing
+		}
+		$target  = $dir . '/wp-cli.phar';
+		$partial = $dir . '/wp-cli.phar.part';
 		if ( ! @copy( $tmp, $partial ) ) {
 			$err = error_get_last();
 			@unlink( $tmp );
-			return [ 'ok' => false, 'message' => 'Could not write to the plugin folder ' . __DIR__ . ( $err ? ': ' . $err['message'] : '' ) ];
+			return [ 'ok' => false, 'message' => 'Could not write to ' . $dir . ( $err ? ': ' . $err['message'] : '' ) ];
 		}
 		@unlink( $tmp );
 		@chmod( $partial, 0644 );
@@ -609,7 +698,7 @@ final class Terminal_WP_CLI {
 		}
 
 		$php     = self::php_bin();
-		$phar    = self::phar();
+		$wpcli   = self::wpcli();
 		$command = '';
 		$result  = null;
 		$error   = '';
@@ -625,7 +714,7 @@ final class Terminal_WP_CLI {
 			} else {
 				$error = $installed['message'];
 			}
-			$phar = self::phar();
+			$wpcli = self::wpcli();
 		}
 
 		if ( isset( $_POST['wpcli_delete'] ) ) {
@@ -655,8 +744,8 @@ final class Terminal_WP_CLI {
 			$command = trim( self::req_string( $_POST, 'wpcli_command' ) );
 			$command = preg_replace( '/^wp\s+/', '', $command );   // Allow "wp ..." too.
 
-			if ( '' === $phar ) {
-				$error = 'WP-CLI is not installed. Use the "Download WP-CLI" button first.';
+			if ( '' === $wpcli['path'] ) {
+				$error = 'No WP-CLI found: the host has no `wp` command that this plugin can see. Use the "Download WP-CLI" button.';
 			} elseif ( '' !== $command ) {
 				$args = self::parse_args( $command );
 				if ( is_wp_error( $args ) ) {
@@ -680,16 +769,17 @@ final class Terminal_WP_CLI {
 			<h1>WP-CLI</h1>
 			<div style="line-height:2">
 				PHP: <code><?php echo esc_html( $php ); ?></code><br>
-				Phar: <code><?php echo esc_html( $phar ? $phar : 'not installed' ); ?></code>
-				<?php if ( $phar && is_file( $phar ) ) : ?>
-					(<?php echo esc_html( wp_date( 'Y-m-d H:i', (int) filemtime( $phar ) ) ); ?>)
+				WP-CLI: <?php if ( '' !== $wpcli['path'] ) : ?>
+					<code><?php echo esc_html( $wpcli['path'] ); ?></code> (<?php echo esc_html( $wpcli['source'] ); ?>)
+				<?php else : ?>
+					<strong>not found</strong>
 				<?php endif; ?>
 				<form method="post" style="display:inline;margin-left:6px">
 					<?php wp_nonce_field( self::NONCE_INSTALL ); ?>
 					<input type="hidden" name="terminal_wp_cli_install" value="1">
-					<button type="submit" class="button button-small"><?php echo is_file( __DIR__ . '/wp-cli.phar' ) ? 'Update WP-CLI' : 'Download WP-CLI'; ?></button>
+					<button type="submit" class="button button-small"><?php echo @is_file( self::downloaded_phar() ) ? 'Update WP-CLI' : 'Download WP-CLI'; ?></button>
 				</form>
-				<span class="description">from <a href="<?php echo esc_url( self::PHAR_URL ); ?>" target="_blank" rel="noopener noreferrer">github.com/wp-cli/builds</a>, into this plugin's folder</span><br>
+				<span class="description">from <a href="<?php echo esc_url( self::PHAR_URL ); ?>" target="_blank" rel="noopener noreferrer">github.com/wp-cli/builds</a> to <code><?php echo esc_html( self::downloaded_phar() ); ?></code><?php if ( @is_file( self::downloaded_phar() ) ) : ?>, downloaded <?php echo esc_html( wp_date( 'Y-m-d H:i', (int) filemtime( self::downloaded_phar() ) ) ); ?><?php endif; ?></span><br>
 				WordPress: <code><?php echo esc_html( rtrim( ABSPATH, '/' ) ); ?></code> (added as <code>--path</code> unless you pass one)<br>
 				Working directory: <code><?php echo esc_html( self::workdir() ); ?></code> (relative paths and default output files go here; this is the public web root)
 			</div>
