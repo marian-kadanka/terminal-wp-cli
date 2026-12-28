@@ -1,0 +1,7 @@
+# Files in the plugin folder that are not part of the released plugin.
+.git
+.gitattributes
+.gitignore
+.distignore
+CLAUDE.md
+dev

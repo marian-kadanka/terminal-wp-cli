@@ -1,0 +1,5 @@
+# Keep development files out of `git archive` exports, which is what GitHub serves as the
+# source zip - and therefore what anyone installing this plugin straight from GitHub gets.
+/.gitattributes export-ignore
+/.gitignore     export-ignore
+/.distignore    export-ignore
