@@ -3,14 +3,14 @@
  * Plugin Name:       Terminal for WP-CLI
  * Plugin URI:        https://kadanka.net/
  * Description:       Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:           1.5.0
+ * Version:           1.6.0
  * Requires at least: 5.3
  * Requires PHP:      7.4
  * Author:            Marian Kadanka
  * Author URI:        https://kadanka.net/
  * License:           GPLv2 or later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain:       terminal-for-wp-cli
+ * Text Domain:       terminal-wp-cli
  * Domain Path:       /languages
  * Network:           false
  *
@@ -23,37 +23,44 @@
  * per event, prefixed "Terminal for WP-CLI:". See log() for details.
  *
  * Configuration (optional, in wp-config.php):
- *   define( 'TERMINAL_FOR_WP_CLI_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
- *   define( 'TERMINAL_FOR_WP_CLI_PHAR', '/path/to/wp-cli.phar' );         // WP-CLI phar
- *   define( 'TERMINAL_FOR_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders)
+ *   define( 'TERMINAL_WP_CLI_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
+ *   define( 'TERMINAL_WP_CLI_PHAR', '/path/to/wp-cli.phar' );         // WP-CLI phar
+ *   define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders)
  *
  * Defaults when not defined:
  *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from PATH.
- *   PHAR: wp-cli.phar bundled in this plugin's folder, else in the folder above
- *         the WordPress root, else in the WordPress root.
+ *   PHAR: wp-cli.phar in this plugin's folder (installed with the "Download WP-CLI"
+ *         button), else in the folder above the WordPress root, else in the WordPress root.
  *
- * Bundled wp-cli.phar: WP-CLI 3.0.1, official build from
+ * WP-CLI is not bundled. The "Download WP-CLI" button on the plugin's page downloads
+ * the current official build from
  *   https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
- *   (SHA-512 verified against wp-cli.phar.sha512 from the same location).
- *   To update it, replace the file in this folder.
+ * checks it against the published SHA-512 checksum (wp-cli.phar.sha512 from the same
+ * location) and saves it as wp-cli.phar in this plugin's folder. See install_phar().
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-final class Terminal_For_WP_CLI {
+final class Terminal_WP_CLI {
 
-	const SLUG  = 'terminal-for-wp-cli';
-	const NONCE = 'terminal_for_wp_cli_run';
+	const SLUG  = 'terminal-wp-cli';
+	const NONCE = 'terminal_wp_cli_run';
 
-	const NONCE_DOWNLOAD = 'terminal_for_wp_cli_download';
-	const NONCE_DELETE   = 'terminal_for_wp_cli_delete';
+	const NONCE_DOWNLOAD = 'terminal_wp_cli_download';
+	const NONCE_DELETE   = 'terminal_wp_cli_delete';
+	const NONCE_INSTALL  = 'terminal_wp_cli_install';
+
+	// Official WP-CLI stable build and its checksum (WP-CLI install instructions:
+	// https://make.wordpress.org/cli/handbook/guides/installing/).
+	const PHAR_URL     = 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar';
+	const PHAR_SHA_URL = 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar.sha512';
 
 	public static function init() {
 		add_action( 'admin_menu', [ __CLASS__, 'menu' ] );
 		// Download goes through wp-admin/admin-post.php so headers can be sent before any admin HTML.
-		add_action( 'admin_post_terminal_for_wp_cli_download', [ __CLASS__, 'download' ] );
+		add_action( 'admin_post_terminal_wp_cli_download', [ __CLASS__, 'download' ] );
 	}
 
 	/**
@@ -112,8 +119,8 @@ final class Terminal_For_WP_CLI {
 	/* ------------------------------------------------------------------ */
 
 	private static function php_bin() {
-		if ( defined( 'TERMINAL_FOR_WP_CLI_PHP' ) ) {
-			return TERMINAL_FOR_WP_CLI_PHP;
+		if ( defined( 'TERMINAL_WP_CLI_PHP' ) ) {
+			return TERMINAL_WP_CLI_PHP;
 		}
 		$versioned = '/usr/php' . PHP_MAJOR_VERSION . PHP_MINOR_VERSION . '/bin/php';
 		return @is_file( $versioned ) ? $versioned : 'php';
@@ -132,11 +139,11 @@ final class Terminal_For_WP_CLI {
 	 * `db export`, mariadb/mysql for `db query` etc.) only through PATH, and the web
 	 * server's PATH may lack /usr/local/bin (e.g. FreeBSD, where those live there).
 	 * Keeps the existing PATH first and appends the standard folders it is missing.
-	 * Override completely with TERMINAL_FOR_WP_CLI_PATH in wp-config.php.
+	 * Override completely with TERMINAL_WP_CLI_PATH in wp-config.php.
 	 */
 	private static function child_path( $path ) {
-		if ( defined( 'TERMINAL_FOR_WP_CLI_PATH' ) ) {
-			return TERMINAL_FOR_WP_CLI_PATH;
+		if ( defined( 'TERMINAL_WP_CLI_PATH' ) ) {
+			return TERMINAL_WP_CLI_PATH;
 		}
 		$dirs = array_values( array_filter( explode( ':', (string) $path ), 'strlen' ) );
 		foreach ( [ '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin' ] as $dir ) {
@@ -148,12 +155,12 @@ final class Terminal_For_WP_CLI {
 	}
 
 	private static function phar() {
-		if ( defined( 'TERMINAL_FOR_WP_CLI_PHAR' ) ) {
-			return TERMINAL_FOR_WP_CLI_PHAR;
+		if ( defined( 'TERMINAL_WP_CLI_PHAR' ) ) {
+			return TERMINAL_WP_CLI_PHAR;
 		}
 		$root = rtrim( ABSPATH, '/' );
 		$candidates = [
-			__DIR__ . '/wp-cli.phar',           // bundled with this plugin
+			__DIR__ . '/wp-cli.phar',           // installed by the Download WP-CLI button
 			dirname( $root ) . '/wp-cli.phar',  // folder above the WordPress root
 			$root . '/wp-cli.phar',             // WordPress root
 		];
@@ -498,7 +505,7 @@ final class Terminal_For_WP_CLI {
 		return $files;
 	}
 
-	/** admin-post.php?action=terminal_for_wp_cli_download&file=...&_wpnonce=... */
+	/** admin-post.php?action=terminal_wp_cli_download&file=...&_wpnonce=... */
 	public static function download() {
 		if ( ! self::allowed() ) {
 			self::log( 'forbidden', [ 'for' => 'download' ] );
@@ -529,6 +536,69 @@ final class Terminal_For_WP_CLI {
 	}
 
 	/* ------------------------------------------------------------------ */
+	/* WP-CLI download                                                      */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Downloads the current wp-cli.phar into this plugin's folder.
+	 * 1. Downloads PHAR_URL to a temporary file (WordPress download_url()).
+	 * 2. Downloads the published SHA-512 checksum and compares it with the file.
+	 * 3. Moves the file into place as wp-cli.phar (rename, so a half-written file
+	 *    never replaces a working one) and runs `wp --version` to confirm it starts.
+	 *
+	 * @return array [ 'ok' => bool, 'message' => string ]
+	 */
+	private static function install_phar() {
+		if ( ! function_exists( 'download_url' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+
+		$tmp = download_url( self::PHAR_URL, 300 );
+		if ( is_wp_error( $tmp ) ) {
+			return [ 'ok' => false, 'message' => 'Download failed: ' . $tmp->get_error_message() ];
+		}
+
+		$sum = wp_safe_remote_get( self::PHAR_SHA_URL, [ 'timeout' => 30 ] );
+		$expected = is_wp_error( $sum ) ? '' : strtolower( (string) strtok( trim( wp_remote_retrieve_body( $sum ) ), " \t\r\n" ) );
+		if ( 200 !== (int) wp_remote_retrieve_response_code( $sum ) || 1 !== preg_match( '/^[0-9a-f]{128}$/', $expected ) ) {
+			@unlink( $tmp );
+			return [ 'ok' => false, 'message' => 'Could not get the SHA-512 checksum, so the download was not installed.' ];
+		}
+		if ( ! hash_equals( $expected, hash_file( 'sha512', $tmp ) ) ) {
+			@unlink( $tmp );
+			return [ 'ok' => false, 'message' => 'The downloaded file does not match the published SHA-512 checksum. Not installed.' ];
+		}
+
+		$target  = __DIR__ . '/wp-cli.phar';
+		$partial = __DIR__ . '/wp-cli.phar.part';
+		if ( ! @copy( $tmp, $partial ) ) {
+			$err = error_get_last();
+			@unlink( $tmp );
+			return [ 'ok' => false, 'message' => 'Could not write to the plugin folder ' . __DIR__ . ( $err ? ': ' . $err['message'] : '' ) ];
+		}
+		@unlink( $tmp );
+		@chmod( $partial, 0644 );
+		if ( ! @rename( $partial, $target ) ) {
+			$err = error_get_last();
+			@unlink( $partial );
+			return [ 'ok' => false, 'message' => 'Could not save wp-cli.phar' . ( $err ? ': ' . $err['message'] : '' ) ];
+		}
+
+		$check = self::run_proc_open( [ self::php_bin(), $target, '--version' ] );
+		if ( ! $check['started'] ) {
+			$status = 'could not start it to read the version: ' . $check['error'];
+		} elseif ( '' !== trim( $check['stdout'] ) ) {
+			$status = trim( $check['stdout'] );
+		} else {
+			$status = '`wp --version` exited with code ' . (int) $check['code'] . ': ' . trim( strtok( (string) $check['stderr'], "\n" ) );
+		}
+		return [
+			'ok'      => true,
+			'message' => 'Installed ' . $target . ' (SHA-512 verified). ' . $status,
+		];
+	}
+
+	/* ------------------------------------------------------------------ */
 	/* Admin page                                                           */
 	/* ------------------------------------------------------------------ */
 
@@ -544,6 +614,19 @@ final class Terminal_For_WP_CLI {
 		$result  = null;
 		$error   = '';
 		$notice  = '';
+
+		if ( isset( $_POST['terminal_wp_cli_install'] ) ) {
+			self::verify_nonce( self::NONCE_INSTALL );
+			self::log( 'install_wpcli', [ 'url' => self::PHAR_URL, 'result' => 'started' ] );
+			$installed = self::install_phar();
+			self::log( 'install_wpcli', [ 'url' => self::PHAR_URL, 'result' => $installed['ok'] ? 'installed' : 'failed', 'message' => $installed['message'] ] );
+			if ( $installed['ok'] ) {
+				$notice = $installed['message'];
+			} else {
+				$error = $installed['message'];
+			}
+			$phar = self::phar();
+		}
 
 		if ( isset( $_POST['wpcli_delete'] ) ) {
 			self::verify_nonce( self::NONCE_DELETE );
@@ -573,7 +656,7 @@ final class Terminal_For_WP_CLI {
 			$command = preg_replace( '/^wp\s+/', '', $command );   // Allow "wp ..." too.
 
 			if ( '' === $phar ) {
-				$error = 'wp-cli.phar not found.';
+				$error = 'WP-CLI is not installed. Use the "Download WP-CLI" button first.';
 			} elseif ( '' !== $command ) {
 				$args = self::parse_args( $command );
 				if ( is_wp_error( $args ) ) {
@@ -595,12 +678,21 @@ final class Terminal_For_WP_CLI {
 		?>
 		<div class="wrap">
 			<h1>WP-CLI</h1>
-			<p>
+			<div style="line-height:2">
 				PHP: <code><?php echo esc_html( $php ); ?></code><br>
-				Phar: <code><?php echo esc_html( $phar ? $phar : 'not found' ); ?></code><br>
+				Phar: <code><?php echo esc_html( $phar ? $phar : 'not installed' ); ?></code>
+				<?php if ( $phar && is_file( $phar ) ) : ?>
+					(<?php echo esc_html( wp_date( 'Y-m-d H:i', (int) filemtime( $phar ) ) ); ?>)
+				<?php endif; ?>
+				<form method="post" style="display:inline;margin-left:6px">
+					<?php wp_nonce_field( self::NONCE_INSTALL ); ?>
+					<input type="hidden" name="terminal_wp_cli_install" value="1">
+					<button type="submit" class="button button-small"><?php echo is_file( __DIR__ . '/wp-cli.phar' ) ? 'Update WP-CLI' : 'Download WP-CLI'; ?></button>
+				</form>
+				<span class="description">from <a href="<?php echo esc_url( self::PHAR_URL ); ?>" target="_blank" rel="noopener noreferrer">github.com/wp-cli/builds</a>, into this plugin's folder</span><br>
 				WordPress: <code><?php echo esc_html( rtrim( ABSPATH, '/' ) ); ?></code> (added as <code>--path</code> unless you pass one)<br>
 				Working directory: <code><?php echo esc_html( self::workdir() ); ?></code> (relative paths and default output files go here; this is the public web root)
-			</p>
+			</div>
 			<form method="post">
 				<?php wp_nonce_field( self::NONCE ); ?>
 				<p>
@@ -658,7 +750,7 @@ final class Terminal_For_WP_CLI {
 				<?php foreach ( self::list_files() as $f ) : ?>
 					<?php
 					$download = wp_nonce_url(
-						add_query_arg( [ 'action' => 'terminal_for_wp_cli_download', 'file' => rawurlencode( $f['name'] ) ], admin_url( 'admin-post.php' ) ),
+						add_query_arg( [ 'action' => 'terminal_wp_cli_download', 'file' => rawurlencode( $f['name'] ) ], admin_url( 'admin-post.php' ) ),
 						self::NONCE_DOWNLOAD
 					);
 					?>
@@ -688,4 +780,4 @@ final class Terminal_For_WP_CLI {
 	}
 }
 
-Terminal_For_WP_CLI::init();
+Terminal_WP_CLI::init();
