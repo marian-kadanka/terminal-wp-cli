@@ -1,16 +1,16 @@
 <?php
 /**
- * Plugin Name:       WP-CLI Console
+ * Plugin Name:       Terminal for WP-CLI
  * Plugin URI:        https://kadanka.net/
  * Description:       Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:           1.4.3
+ * Version:           1.5.0
  * Requires at least: 5.3
  * Requires PHP:      7.4
  * Author:            Marian Kadanka
  * Author URI:        https://kadanka.net/
  * License:           GPLv2 or later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain:       wpcli-console
+ * Text Domain:       terminal-for-wp-cli
  * Domain Path:       /languages
  * Network:           false
  *
@@ -20,12 +20,12 @@
  *
  * Audit log: every command, delete, download, refused access and failed
  * nonce check is written with error_log() to the host's server log, one line
- * per event, prefixed "WP-CLI Console:". See log() for details.
+ * per event, prefixed "Terminal for WP-CLI:". See log() for details.
  *
  * Configuration (optional, in wp-config.php):
- *   define( 'WPCLI_CONSOLE_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
- *   define( 'WPCLI_CONSOLE_PHAR', '/path/to/wp-cli.phar' );         // WP-CLI phar
- *   define( 'WPCLI_CONSOLE_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders)
+ *   define( 'TERMINAL_FOR_WP_CLI_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
+ *   define( 'TERMINAL_FOR_WP_CLI_PHAR', '/path/to/wp-cli.phar' );         // WP-CLI phar
+ *   define( 'TERMINAL_FOR_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders)
  *
  * Defaults when not defined:
  *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from PATH.
@@ -42,18 +42,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-final class WPCLI_Console {
+final class Terminal_For_WP_CLI {
 
-	const SLUG  = 'wpcli-console';
-	const NONCE = 'wpcli_console_run';
+	const SLUG  = 'terminal-for-wp-cli';
+	const NONCE = 'terminal_for_wp_cli_run';
 
-	const NONCE_DOWNLOAD = 'wpcli_console_download';
-	const NONCE_DELETE   = 'wpcli_console_delete';
+	const NONCE_DOWNLOAD = 'terminal_for_wp_cli_download';
+	const NONCE_DELETE   = 'terminal_for_wp_cli_delete';
 
 	public static function init() {
 		add_action( 'admin_menu', [ __CLASS__, 'menu' ] );
 		// Download goes through wp-admin/admin-post.php so headers can be sent before any admin HTML.
-		add_action( 'admin_post_wpcli_console_download', [ __CLASS__, 'download' ] );
+		add_action( 'admin_post_terminal_for_wp_cli_download', [ __CLASS__, 'download' ] );
 	}
 
 	/**
@@ -112,8 +112,8 @@ final class WPCLI_Console {
 	/* ------------------------------------------------------------------ */
 
 	private static function php_bin() {
-		if ( defined( 'WPCLI_CONSOLE_PHP' ) ) {
-			return WPCLI_CONSOLE_PHP;
+		if ( defined( 'TERMINAL_FOR_WP_CLI_PHP' ) ) {
+			return TERMINAL_FOR_WP_CLI_PHP;
 		}
 		$versioned = '/usr/php' . PHP_MAJOR_VERSION . PHP_MINOR_VERSION . '/bin/php';
 		return @is_file( $versioned ) ? $versioned : 'php';
@@ -132,11 +132,11 @@ final class WPCLI_Console {
 	 * `db export`, mariadb/mysql for `db query` etc.) only through PATH, and the web
 	 * server's PATH may lack /usr/local/bin (e.g. FreeBSD, where those live there).
 	 * Keeps the existing PATH first and appends the standard folders it is missing.
-	 * Override completely with WPCLI_CONSOLE_PATH in wp-config.php.
+	 * Override completely with TERMINAL_FOR_WP_CLI_PATH in wp-config.php.
 	 */
 	private static function child_path( $path ) {
-		if ( defined( 'WPCLI_CONSOLE_PATH' ) ) {
-			return WPCLI_CONSOLE_PATH;
+		if ( defined( 'TERMINAL_FOR_WP_CLI_PATH' ) ) {
+			return TERMINAL_FOR_WP_CLI_PATH;
 		}
 		$dirs = array_values( array_filter( explode( ':', (string) $path ), 'strlen' ) );
 		foreach ( [ '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin' ] as $dir ) {
@@ -148,8 +148,8 @@ final class WPCLI_Console {
 	}
 
 	private static function phar() {
-		if ( defined( 'WPCLI_CONSOLE_PHAR' ) ) {
-			return WPCLI_CONSOLE_PHAR;
+		if ( defined( 'TERMINAL_FOR_WP_CLI_PHAR' ) ) {
+			return TERMINAL_FOR_WP_CLI_PHAR;
 		}
 		$root = rtrim( ABSPATH, '/' );
 		$candidates = [
@@ -388,7 +388,7 @@ final class WPCLI_Console {
 
 	/**
 	 * Writes one audit line with error_log():
-	 *   WP-CLI Console: event="run" user="admin" user_id=1 ip="1.2.3.4" site="https://..." ...
+	 *   Terminal for WP-CLI: event="run" user="admin" user_id=1 ip="1.2.3.4" site="https://..." ...
 	 *
 	 * Destination: PHP's error_log setting (the host's log), or the web server's
 	 * error log when that setting is empty. Exception: if error_log points to a
@@ -413,7 +413,7 @@ final class WPCLI_Console {
 		foreach ( $data as $key => $value ) {
 			$parts[] = $key . '=' . json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE );
 		}
-		$line = 'WP-CLI Console: ' . implode( ' ', $parts );
+		$line = 'Terminal for WP-CLI: ' . implode( ' ', $parts );
 
 		$dest     = (string) ini_get( 'error_log' );
 		$in_site  = false;
@@ -498,7 +498,7 @@ final class WPCLI_Console {
 		return $files;
 	}
 
-	/** admin-post.php?action=wpcli_console_download&file=...&_wpnonce=... */
+	/** admin-post.php?action=terminal_for_wp_cli_download&file=...&_wpnonce=... */
 	public static function download() {
 		if ( ! self::allowed() ) {
 			self::log( 'forbidden', [ 'for' => 'download' ] );
@@ -658,7 +658,7 @@ final class WPCLI_Console {
 				<?php foreach ( self::list_files() as $f ) : ?>
 					<?php
 					$download = wp_nonce_url(
-						add_query_arg( [ 'action' => 'wpcli_console_download', 'file' => rawurlencode( $f['name'] ) ], admin_url( 'admin-post.php' ) ),
+						add_query_arg( [ 'action' => 'terminal_for_wp_cli_download', 'file' => rawurlencode( $f['name'] ) ], admin_url( 'admin-post.php' ) ),
 						self::NONCE_DOWNLOAD
 					);
 					?>
@@ -688,4 +688,4 @@ final class WPCLI_Console {
 	}
 }
 
-WPCLI_Console::init();
+Terminal_For_WP_CLI::init();
