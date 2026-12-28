@@ -3,7 +3,7 @@
  * Plugin Name:       WP-CLI Console
  * Plugin URI:        https://kadanka.net/
  * Description:       Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:           1.4.2
+ * Version:           1.4.3
  * Requires at least: 5.3
  * Requires PHP:      7.4
  * Author:            Marian Kadanka
@@ -13,7 +13,6 @@
  * Text Domain:       wpcli-console
  * Domain Path:       /languages
  * Network:           false
- * Update URI:        https://kadanka.net/wpcli-console/
  *
  * Access: WordPress administrators only (users with the administrator role);
  * on multisite, super administrators only. Disabled entirely when
