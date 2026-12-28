@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP-CLI Console
  * Description: Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
- * Version:     1.2.0
+ * Version:     1.2.1
  * Requires PHP: 7.4
  * License:     GPLv2 or later
  *
@@ -336,6 +336,16 @@ final class WPCLI_Console {
 		return $real;
 	}
 
+	/**
+	 * Files that Delete refuses: WordPress core files in the root (index.php,
+	 * wp-*.php, xmlrpc.php, license.txt, readme.html) and server/PHP config
+	 * files (.htaccess, .user.ini, php.ini, web.config, wordfence-waf.php).
+	 */
+	private static function is_protected( $name ) {
+		$fixed = [ 'index.php', 'xmlrpc.php', 'license.txt', 'readme.html', '.htaccess', '.user.ini', 'php.ini', 'web.config', 'wordfence-waf.php' ];
+		return in_array( strtolower( $name ), $fixed, true ) || 1 === preg_match( '/^wp-.*\.php$/i', $name );
+	}
+
 	/** Regular files directly in the working directory, newest first. */
 	private static function list_files() {
 		$dir   = self::workdir();
@@ -401,6 +411,8 @@ final class WPCLI_Console {
 			$file = self::resolve_file( $name );
 			if ( false === $file ) {
 				$error = 'File not found: ' . $name;
+			} elseif ( self::is_protected( $name ) ) {
+				$error = 'Protected file, not deleted: ' . $name;
 			} elseif ( @unlink( $file ) ) {
 				$notice = 'Deleted: ' . $name;
 			} else {
@@ -480,7 +492,7 @@ final class WPCLI_Console {
 			<?php endif; ?>
 
 			<h2>Files in <code><?php echo esc_html( self::workdir() ); ?></code></h2>
-			<p class="description">Files only (no folders), newest first. Delete is permanent.</p>
+			<p class="description">Files only (no folders), newest first. Delete is permanent; WordPress core and server config files cannot be deleted here.</p>
 			<table class="widefat striped" style="max-width:1000px">
 				<thead><tr><th>Name</th><th style="text-align:right">Size</th><th>Modified</th><th></th></tr></thead>
 				<tbody>
@@ -497,12 +509,16 @@ final class WPCLI_Console {
 						<td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $f['mtime'] ) ); ?></td>
 						<td style="white-space:nowrap">
 							<a class="button button-small" href="<?php echo esc_url( $download ); ?>">Download</a>
+							<?php if ( self::is_protected( $f['name'] ) ) : ?>
+								<span class="description">protected</span>
+							<?php else : ?>
 							<form method="post" style="display:inline"
 								onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( 'Permanently delete ' . $f['name'] . '?' ) ); ?>);">
 								<?php wp_nonce_field( self::NONCE_DELETE ); ?>
 								<input type="hidden" name="wpcli_delete" value="<?php echo esc_attr( $f['name'] ); ?>">
 								<button type="submit" class="button button-small button-link-delete">Delete</button>
 							</form>
+							<?php endif; ?>
 						</td>
 					</tr>
 				<?php endforeach; ?>
