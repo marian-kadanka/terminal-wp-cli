@@ -117,6 +117,14 @@ final class Terminal_WP_CLI {
 					self::enqueue_job_script();
 				}
 			} );
+			add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), function ( $links ) {
+				array_unshift(
+					$links,
+					'<a href="' . esc_url( admin_url( 'tools.php?page=' . self::SLUG ) ) . '">Terminal</a>',
+					'<a href="' . esc_url( 'https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=marian.kadanka@gmail.com&item_name=Donation+for+Marian+Kadanka' ) . '" target="_blank" rel="noopener noreferrer">Donate</a>'
+				);
+				return $links;
+			} );
 		}
 	}
 
