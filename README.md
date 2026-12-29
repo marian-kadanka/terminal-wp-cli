@@ -64,13 +64,19 @@ It has been used on Linux and FreeBSD servers.
 
 ## Installation
 
-1. Download `terminal-wp-cli.zip` from the [latest release](https://github.com/marian-kadanka/terminal-wp-cli/releases/latest).
+1. Download `terminal-wp-cli.zip` from the [latest release](https://github.com/marian-kadanka/terminal-wp-cli/releases/latest). If the server has no WP-CLI and can't download from GitHub, take the [zip with WP-CLI included](#zip-with-wp-cli-included).
 2. In the WordPress admin, open **Plugins > Add New > Upload Plugin**, choose the zip and activate the plugin.
 3. Open **Tools > WP-CLI**. On multisite, open **Network Admin > Settings > WP-CLI**.
 4. If the page says that WP-CLI was not found, click **Download WP-CLI**.
 5. Type `plugin list` and click **Run** to check that it works.
 
-If the server can't download from GitHub, add [wp-cli.phar](https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar) to the plugin's folder in the zip before you upload it.
+### Zip with WP-CLI included
+
+The [latest release](https://github.com/marian-kadanka/terminal-wp-cli/releases/latest) has a second file, `terminal-wp-cli-with-wp-cli-phar.zip`. It is the same plugin with the official `wp-cli.phar` in its folder. Use it if the server has no WP-CLI and can't download it from GitHub in step 4. In all other cases, take `terminal-wp-cli.zip`.
+
+- **The included WP-CLI is a fallback.** The plugin uses it only if you haven't downloaded WP-CLI with the button and the server has no `wp` command of its own. See [Which WP-CLI is used](#which-wp-cli-is-used).
+- **An update of the plugin can remove it.** WordPress replaces the plugin's whole folder, so install updates from this zip too.
+- **It doesn't update itself.** The release notes say which WP-CLI version is included. The **Download WP-CLI** button gets the current one, if the server can reach GitHub.
 
 ## Usage
 
@@ -172,7 +178,7 @@ The first one found. The plugin's page shows which one it is.
 | 1 | `TERMINAL_WP_CLI_PHAR` from `wp-config.php` | You chose it yourself, so nothing else is searched. |
 | 2 | The copy downloaded with the button, in `wp-content/uploads/terminal-wp-cli/` (on multisite, in the main site's uploads) | An administrator downloaded it on purpose, for example because the server's version is old. It isn't in the plugin's folder, because WordPress replaces that on every update. |
 | 3 | The server's own `wp`: in the [search path](#the-search-path) without the WordPress folder, then in `bin` in the home folder of the account PHP runs under, then in `bin` next to the WordPress folder | The host looks after it. A personal `wp` is often in `~/bin`, which is in the `PATH` of an SSH login but not of the web server. |
-| 4 | `wp-cli.phar` in the plugin's folder, then in the folder above WordPress, then in the WordPress folder | For servers that have no `wp` and can't download from GitHub. The copy in the plugin's folder is lost when the plugin is updated. |
+| 4 | `wp-cli.phar` in the plugin's folder, then in the folder above WordPress, then in the WordPress folder | For servers that have no `wp` and can't download from GitHub. The [zip with WP-CLI included](#zip-with-wp-cli-included) puts it in the plugin's folder, where it is lost when the plugin is updated. |
 | 5 | A file named `wp` in the WordPress folder | The WP-CLI installation instructions rename `wp-cli.phar` to `wp`. |
 
 **When PHP can't see the folders.** The PHP setting `open_basedir` can hide folders outside the website from PHP. If the plugin finds no `wp` in step 3, it asks the system shell to look in the same folders (`command -v wp`). A path found this way is remembered for an hour, so that not every page view starts a shell.
