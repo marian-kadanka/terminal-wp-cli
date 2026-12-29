@@ -104,6 +104,9 @@ final class Terminal_WP_CLI {
 
 	public static function menu() {
 		if ( self::allowed() ) {
+			// Stores the callback in an option. Done here, not on activation, because
+			// WordPress does not run activation hooks when it updates a plugin.
+			register_uninstall_hook( __FILE__, [ __CLASS__, 'uninstall' ] );
 			$hook = add_management_page( 'WP-CLI', 'WP-CLI', self::menu_cap(), self::SLUG, [ __CLASS__, 'page' ] );
 			// Before any output: ask nginx not to buffer this response, so keepalive()
 			// output of a command running inside the request is passed on at once.
@@ -125,6 +128,36 @@ final class Terminal_WP_CLI {
 				);
 				return $links;
 			} );
+		}
+	}
+
+	/** Runs when the plugin is deleted: removes the downloaded WP-CLI and the background job output. */
+	public static function uninstall() {
+		foreach ( [ self::download_dir(), self::jobs_dir() ] as $dir ) {
+			if ( is_link( $dir ) ) {
+				@unlink( $dir );
+				continue;
+			}
+			if ( ! is_dir( $dir ) ) {
+				continue;
+			}
+			try {
+				$items = new RecursiveIteratorIterator(
+					new RecursiveDirectoryIterator( $dir, FilesystemIterator::SKIP_DOTS ),
+					RecursiveIteratorIterator::CHILD_FIRST
+				);
+				foreach ( $items as $item ) {
+					// A symlink is removed itself, never the folder it points to.
+					if ( $item->isDir() && ! $item->isLink() ) {
+						@rmdir( $item->getPathname() );
+					} else {
+						@unlink( $item->getPathname() );
+					}
+				}
+			} catch ( UnexpectedValueException $e ) {
+				// An unreadable folder stays; it must not stop the plugin from being deleted.
+			}
+			@rmdir( $dir );
 		}
 	}
 
