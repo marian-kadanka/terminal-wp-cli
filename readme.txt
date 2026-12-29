@@ -30,7 +30,8 @@ Terminal for WP-CLI adds a page under **Tools > WP-CLI** where administrators ca
 * Only users with the administrator role who are allowed to install plugins can use it; on multisite, only super administrators.
 * The plugin is disabled entirely when `DISALLOW_FILE_MODS` is set, because WP-CLI can install and change code.
 * Every action (run, delete, download) is protected by a WordPress nonce.
-* Every command, delete, download, refused access and failed nonce check is written to the server's error log with `error_log()`, one line per event, starting with `Terminal for WP-CLI:`. Values of `--user_pass=`, `--password=` and similar options are logged as `***`.
+* Every command, delete, download, refused access and failed nonce check is written to the server's error log with `error_log()`, one line per event, starting with `Terminal for WP-CLI:`. Values of `--user_pass=`, `--password=` and similar options, and the value given to `config set`, are logged as `***`.
+* **Other secrets in a command are logged as typed**, for example a password inside `eval` or `db query`, or an API key given to `option update`. Anyone who can read the server's error log can see them.
 
 Note: like the plugin and theme editors, this plugin gives administrators full control of the site, including running PHP code (`wp eval`) and database queries (`wp db query`).
 

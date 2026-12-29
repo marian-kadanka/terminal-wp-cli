@@ -985,11 +985,31 @@ JS
 		error_log( $line, $in_site ? 4 : 0 );
 	}
 
-	/** Command arguments for the log, with password values replaced by ***. */
+	/**
+	 * Command arguments for the log, with the values of password options and of `config set`
+	 * replaced by ***.
+	 *
+	 * @param string[] $args Arguments as typed, without the leading `wp`.
+	 * @return string[]
+	 */
 	private static function redact( array $args ) {
-		return array_map( function ( $a ) {
+		$args = array_map( function ( $a ) {
 			return preg_replace( '/^(--(?:user_pass|user-pass|password|pass|dbpass|db_pass|admin_password)=).*$/is', '$1***', $a );
 		}, $args );
+
+		// `config set <name> <value>`; options such as --type=constant can stand anywhere.
+		$words = [];
+		foreach ( $args as $i => $a ) {
+			if ( 0 !== strpos( $a, '--' ) ) {
+				$words[] = $i;
+			}
+		}
+		if ( isset( $words[3] ) && 'config' === $args[ $words[0] ] && 'set' === $args[ $words[1] ] ) {
+			foreach ( array_slice( $words, 3 ) as $i ) {
+				$args[ $i ] = '***';
+			}
+		}
+		return $args;
 	}
 
 	/** Nonce check that logs the failure before stopping (replaces check_admin_referer()). */
