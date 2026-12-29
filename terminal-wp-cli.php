@@ -11,8 +11,7 @@
  * License:           GPLv2 or later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       terminal-wp-cli
- * Domain Path:       /languages
- * Network:           false
+ * Network:           true
  *
  * Access: WordPress administrators only (users with the administrator role);
  * on multisite, super administrators only. Disabled entirely when
