@@ -39,7 +39,8 @@
  *   WP-CLI, first found of: TERMINAL_WP_CLI_PHAR; the copy downloaded with the
  *         "Download WP-CLI" button; the host's own `wp` command; wp-cli.phar in this
  *         plugin's folder, in the folder above the WordPress root or in the WordPress
- *         root; a file named wp in the WordPress root. See wpcli().
+ *         root; a file named wp in the WordPress root. The last two are used only when they
+ *         are PHP files. See wpcli().
  *
  * WP-CLI is not bundled. The "Download WP-CLI" button on the plugin's page downloads
  * the current official build from
@@ -319,6 +320,19 @@ final class Terminal_WP_CLI {
 	}
 
 	/**
+	 * Whether a file is a PHP script or phar, judged by how it begins: with `<?php`, or with a
+	 * first line such as `#!/usr/bin/env php`, which the official wp-cli.phar has.
+	 *
+	 * @param string $path File to look at. One that PHP may not read counts as not PHP.
+	 * @return bool
+	 */
+	private static function is_php_file( $path ) {
+		$head = (string) @file_get_contents( $path, false, null, 0, 256 );
+		return 0 === strpos( $head, '<?php' )
+			|| 1 === preg_match( '~^#![^\n]*\bphp[0-9.]*\s*(\n|$)~', $head );
+	}
+
+	/**
 	 * Which WP-CLI to run, first found of:
 	 * 1. TERMINAL_WP_CLI_PHAR from wp-config.php
 	 * 2. the copy downloaded with the "Download WP-CLI" button
@@ -326,6 +340,7 @@ final class Terminal_WP_CLI {
 	 * 4. wp-cli.phar placed manually in this plugin's folder (e.g. added to the plugin zip
 	 *    before uploading it), in the folder above the WordPress root, or in the root
 	 * 5. a file named wp in the WordPress root
+	 * Files placed manually (4 and 5) are skipped when they are not PHP files.
 	 *
 	 * @return array{path:string, source:string} path is '' when none was found.
 	 */
@@ -342,7 +357,7 @@ final class Terminal_WP_CLI {
 		}
 		$root = rtrim( ABSPATH, '/' );
 		foreach ( [ __DIR__ . '/wp-cli.phar', dirname( $root ) . '/wp-cli.phar', $root . '/wp-cli.phar', $root . '/wp' ] as $candidate ) {
-			if ( @is_file( $candidate ) ) {
+			if ( @is_file( $candidate ) && self::is_php_file( $candidate ) ) {
 				return [ 'path' => $candidate, 'source' => basename( $candidate ) . ' placed manually' ];
 			}
 		}
@@ -361,11 +376,8 @@ final class Terminal_WP_CLI {
 	 * `db export`. runner.php explains the cause and the fix.
 	 */
 	private static function wpcli_prefix( $path ) {
-		$head = (string) @file_get_contents( $path, false, null, 0, 256 );
-		$php  = 0 === strpos( $head, '<?php' )
-			|| 1 === preg_match( '~^#![^\n]*\bphp[0-9.]*\s*(\n|$)~', $head );
 		// Without a php.ini, PHP CLI stops at 128M, too little for WP-CLI on a site with large plugins.
-		$prefix = $php ? [ self::php_bin(), '-d', 'memory_limit=-1', $path ] : [ $path ];
+		$prefix = self::is_php_file( $path ) ? [ self::php_bin(), '-d', 'memory_limit=-1', $path ] : [ $path ];
 
 		// This checks the web server's PHP. Where phpinfo() is disabled, the option is added
 		// anyway: runner.php checks the command line PHP itself and does nothing if it is fine.

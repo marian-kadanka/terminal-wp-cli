@@ -66,7 +66,7 @@ Optional settings, in `wp-config.php`:
 
 = Which WP-CLI does the plugin run? =
 
-The first one found of: `TERMINAL_WP_CLI_PHAR` from `wp-config.php`; the copy downloaded with the "Download WP-CLI" button; the host's own `wp` command, including one in the `bin` folder of the account's home folder or next to the WordPress folder; `wp-cli.phar` placed manually in this plugin's folder (for example added to the plugin zip before uploading it), in the folder above WordPress or in the WordPress folder; a file named `wp` in the WordPress folder. A copy in the plugin's folder is deleted when the plugin is updated. The page shows which one is used.
+The first one found of: `TERMINAL_WP_CLI_PHAR` from `wp-config.php`; the copy downloaded with the "Download WP-CLI" button; the host's own `wp` command, including one in the `bin` folder of the account's home folder or next to the WordPress folder; `wp-cli.phar` placed manually in this plugin's folder (for example added to the plugin zip before uploading it), in the folder above WordPress or in the WordPress folder; a file named `wp` in the WordPress folder. Files placed manually are used only when they are PHP files, as the official `wp-cli.phar` is. A copy in the plugin's folder is deleted when the plugin is updated. The page shows which one is used.
 
 = Where do files created by commands go? =
 
