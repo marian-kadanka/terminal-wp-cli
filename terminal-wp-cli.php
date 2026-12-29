@@ -279,8 +279,8 @@ final class Terminal_WP_CLI {
 	 *    the bin folder next to the WordPress folder. A personal `wp` is often installed in
 	 *    ~/bin, which is in the PATH of a login shell but not of the web server.
 	 * 3. If PHP cannot see it there (open_basedir can hide those folders), asks the
-	 *    shell with `command -v wp`. That result is cached for an hour, so the page
-	 *    does not start a process on every load.
+	 *    shell to look in the same folders with `command -v wp`. A path it finds is cached
+	 *    for an hour, so the page does not start a process on every load.
 	 */
 	private static function host_wp() {
 		$user   = function_exists( 'posix_getpwuid' ) && function_exists( 'posix_geteuid' ) ? posix_getpwuid( posix_geteuid() ) : false;
@@ -296,16 +296,14 @@ final class Terminal_WP_CLI {
 		}
 
 		$cached = get_site_transient( 'terminal_wp_cli_host_wp' );
-		if ( false !== $cached ) {
+		if ( $cached ) {
 			return (string) $cached;
 		}
-		$found = '';
-		$probe = self::run_proc_open( [ '/bin/sh', '-c', 'command -v wp' ] );
-		if ( $probe['started'] && 0 === $probe['code'] ) {
-			$line = trim( (string) strtok( $probe['stdout'], "\n" ) );
-			if ( 1 === preg_match( '~^/[^\0]+$~', $line ) ) {
-				$found = $line;
-			}
+		// The exit code is not checked, because PHP built with --enable-sigchild may lose it.
+		$probe = self::run_proc_open( [ '/bin/sh', '-c', 'PATH="$1"; command -v wp', 'sh', implode( ':', $dirs ) ] );
+		$found = $probe['started'] ? trim( (string) strtok( $probe['stdout'], "\n" ) ) : '';
+		if ( 1 !== preg_match( '~^/[^\0]+$~', $found ) ) {
+			return '';
 		}
 		set_site_transient( 'terminal_wp_cli_host_wp', $found, HOUR_IN_SECONDS );
 		return $found;
