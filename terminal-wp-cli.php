@@ -605,7 +605,18 @@ final class Terminal_WP_CLI {
 
 	/** Full command line for WP-CLI: prefix (php + phar, or the wp command) + arguments + --path. */
 	private static function build_argv( array $args ) {
-		$argv = array_merge( self::wpcli_prefix( self::wpcli()['path'] ), $args );
+		$argv = self::wpcli_prefix( self::wpcli()['path'] );
+
+		// Without mariadb-dump, WP-CLI 2.12.0's `db` commands may need use-mysqldump.php, which
+		// explains why. 127 is the shell's exit code for a program it cannot find; the shell
+		// prints it, because PHP built with --enable-sigchild would lose it.
+		if ( in_array( 'db', $args, true ) ) {
+			$dump = self::run_proc_open( [ '/bin/sh', '-c', 'mariadb-dump --version >/dev/null 2>&1; echo $?' ] );
+			if ( $dump['started'] && '127' === trim( $dump['stdout'] ) ) {
+				$argv[] = '--require=' . __DIR__ . '/use-mysqldump.php';
+			}
+		}
+		$argv = array_merge( $argv, $args );
 
 		// Point WP-CLI at this site unless --path was given:
 		foreach ( $args as $a ) {

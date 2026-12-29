@@ -90,6 +90,10 @@ WP-CLI finds these programs only through PATH. Set `TERMINAL_WP_CLI_PATH` to inc
 
 On hosts whose PHP is built with `--enable-sigchild`, WP-CLI 3 can show this error although the program is in PATH. The plugin works around it, see the next question. If the error remains there, the host's command line PHP may have neither the `pcntl` nor the `FFI` extension enabled; WP-CLI 2.12 does not have this problem.
 
+= "'mariadb-dump': No such file or directory" =
+
+This is a bug in WP-CLI 2.12.0 (https://github.com/wp-cli/wp-cli/issues/6097), fixed in WP-CLI 3.0.0. It affects servers with MariaDB older than 10.5, for example OVH shared hosting, where the program is still called `mysqldump`. Before each `wp db` command, the plugin runs `mariadb-dump --version`. If there is no such program, it has WP-CLI load `use-mysqldump.php` before the command, which makes WP-CLI use `mysqldump`.
+
 = Why does the plugin use pcntl or FFI? =
 
 Only to get correct exit codes on hosts whose PHP is built with `--enable-sigchild` (for example OVH shared hosting). On other hosts this code is skipped.
