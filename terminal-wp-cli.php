@@ -36,8 +36,9 @@
  * Defaults when not defined:
  *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from PATH.
  *   WP-CLI, first found of: TERMINAL_WP_CLI_PHAR; the copy downloaded with the
- *         "Download WP-CLI" button; the host's own `wp` command; wp-cli.phar in the
- *         folder above the WordPress root or in the WordPress root. See wpcli().
+ *         "Download WP-CLI" button; the host's own `wp` command; wp-cli.phar in this
+ *         plugin's folder, in the folder above the WordPress root or in the WordPress
+ *         root. See wpcli().
  *
  * WP-CLI is not bundled. The "Download WP-CLI" button on the plugin's page downloads
  * the current official build from
@@ -290,7 +291,8 @@ final class Terminal_WP_CLI {
 	 * 1. TERMINAL_WP_CLI_PHAR from wp-config.php
 	 * 2. the copy downloaded with the "Download WP-CLI" button
 	 * 3. the host's own `wp` command
-	 * 4. wp-cli.phar placed manually in the folder above the WordPress root, or in the root
+	 * 4. wp-cli.phar placed manually in this plugin's folder (e.g. added to the plugin zip
+	 *    before uploading it), in the folder above the WordPress root, or in the root
 	 *
 	 * @return array{path:string, source:string} path is '' when none was found.
 	 */
@@ -306,7 +308,7 @@ final class Terminal_WP_CLI {
 			return [ 'path' => $host, 'source' => "host's own wp command" ];
 		}
 		$root = rtrim( ABSPATH, '/' );
-		foreach ( [ dirname( $root ) . '/wp-cli.phar', $root . '/wp-cli.phar' ] as $candidate ) {
+		foreach ( [ __DIR__ . '/wp-cli.phar', dirname( $root ) . '/wp-cli.phar', $root . '/wp-cli.phar' ] as $candidate ) {
 			if ( @is_file( $candidate ) ) {
 				return [ 'path' => $candidate, 'source' => 'wp-cli.phar placed manually' ];
 			}
