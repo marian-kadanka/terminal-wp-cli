@@ -187,6 +187,18 @@ final class Terminal_WP_CLI {
 	}
 
 	/**
+	 * Socket path for the database programs WP-CLI starts (mysqldump, mysql etc.), passed
+	 * to them as MYSQL_UNIX_PORT. Their built-in path can differ from the one PHP connects
+	 * through. A socket or network host given to the command still wins.
+	 *
+	 * @return string PHP's socket path, or '' when PHP has none or the server already sets
+	 *                MYSQL_UNIX_PORT.
+	 */
+	private static function mysql_socket() {
+		return false === getenv( 'MYSQL_UNIX_PORT' ) ? (string) ini_get( 'mysqli.default_socket' ) : '';
+	}
+
+	/**
 	 * Folder for the downloaded WP-CLI: wp-content/uploads/terminal-wp-cli (on multisite,
 	 * the main site's uploads folder, so all sites share one copy). Not the plugin folder:
 	 * WordPress deletes that on every plugin update.
@@ -397,6 +409,10 @@ final class Terminal_WP_CLI {
 		$env = getenv();
 		unset( $env['PHPRC'] );
 		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '' );
+		$socket      = self::mysql_socket();
+		if ( '' !== $socket ) {
+			$env['MYSQL_UNIX_PORT'] = $socket;
+		}
 
 		$proc  = @proc_open( $argv, $spec, $pipes, self::workdir(), $env );
 		if ( ! is_resource( $proc ) ) {
@@ -467,8 +483,13 @@ final class Terminal_WP_CLI {
 		// Same for PATH (see child_path()).
 		$old_path = getenv( 'PATH' );
 		putenv( 'PATH=' . self::child_path( false !== $old_path ? $old_path : '' ) );
+		// Same for the database socket (see mysql_socket()).
+		$socket = self::mysql_socket();
+		if ( '' !== $socket ) {
+			putenv( 'MYSQL_UNIX_PORT=' . $socket );
+		}
 
-		$restore = function () use ( $old_cwd, $old_phprc, $old_path ) {
+		$restore = function () use ( $old_cwd, $old_phprc, $old_path, $socket ) {
 			@chdir( $old_cwd );
 			if ( false !== $old_phprc ) {
 				putenv( 'PHPRC=' . $old_phprc );
@@ -477,6 +498,9 @@ final class Terminal_WP_CLI {
 				putenv( 'PATH=' . $old_path );
 			} else {
 				putenv( 'PATH' );
+			}
+			if ( '' !== $socket ) {
+				putenv( 'MYSQL_UNIX_PORT' );
 			}
 		};
 
@@ -620,6 +644,10 @@ final class Terminal_WP_CLI {
 		$env = getenv();
 		unset( $env['PHPRC'] );
 		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '' );
+		$socket      = self::mysql_socket();
+		if ( '' !== $socket ) {
+			$env['MYSQL_UNIX_PORT'] = $socket;
+		}
 
 		$cmd  = array_merge( [ self::php_bin(), __DIR__ . '/runner.php', 'spawn', $dir, '--' ], $argv );
 		$spec = [ 0 => [ 'pipe', 'r' ], 1 => [ 'file', $dir . '/runner.log', 'a' ], 2 => [ 'file', $dir . '/runner.log', 'a' ] ];
