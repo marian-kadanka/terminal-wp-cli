@@ -1480,7 +1480,7 @@ JS
 			<h1>WP-CLI</h1>
 			<?php if ( '' !== $public_log ) : ?>
 				<div class="notice notice-warning">
-					<p><strong>⚠️ The log of this plugin may be public.</strong> Every command, download and deletion is written to <code><?= self::h( $public_log ) ?></code>, which is in the public folder of the website. Unless the server blocks access to this file, anyone can read it in a browser.</p>
+					<p><strong>⚠️ The log of this plugin may be public.</strong> Every command, download and deletion is written to <code><?php echo self::h( $public_log ); ?></code>, which is in the public folder of the website. Unless the server blocks access to this file, anyone can read it in a browser.</p>
 					<p>Ask your host to move the log or block access to it. Until then, don't type passwords, API keys or other secrets in commands.</p>
 				</div>
 			<?php endif; ?>
