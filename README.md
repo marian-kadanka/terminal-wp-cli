@@ -56,6 +56,7 @@ It is not a way around a host that forbids PHP to start programs. If both `proc_
 ## Requirements
 
 - WordPress 5.3 or later, PHP 7.4 or later
+- Linux or another Unix-like server; Windows servers are not supported
 - A command line (CLI) version of PHP on the server
 - `proc_open()` or `popen()` enabled and allowed by the host
 

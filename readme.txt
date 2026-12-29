@@ -58,6 +58,7 @@ Like the plugin and theme editors, this plugin gives full control of the site: W
 
 = Requirements =
 
+* Linux or another Unix-like server; Windows servers are not supported.
 * A command line (CLI) version of PHP on the server.
 * A host that lets PHP start programs, with `proc_open()` or `popen()`. If both are blocked, the plugin can't work.
 
