@@ -27,7 +27,7 @@ Terminal for WP-CLI adds a page under **Tools > WP-CLI** where administrators ca
 
 = Security =
 
-* Only users with the administrator role can use it; on multisite, only super administrators.
+* Only users with the administrator role who are allowed to install plugins can use it; on multisite, only super administrators.
 * The plugin is disabled entirely when `DISALLOW_FILE_MODS` is set, because WP-CLI can install and change code.
 * Every action (run, delete, download) is protected by a WordPress nonce.
 * Every command, delete, download, refused access and failed nonce check is written to the server's error log with `error_log()`, one line per event, starting with `Terminal for WP-CLI:`. Values of `--user_pass=`, `--password=` and similar options are logged as `***`.

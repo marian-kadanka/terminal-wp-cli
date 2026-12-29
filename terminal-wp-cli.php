@@ -89,13 +89,14 @@ final class Terminal_WP_CLI {
 	 * - single site: users with the administrator role who also have manage_options
 	 *   (a capability alone could be granted to other roles by a role editor plugin).
 	 * Nobody when DISALLOW_FILE_MODS is true: WP-CLI can install and change code,
-	 * which that constant is meant to prevent.
+	 * which that constant is meant to prevent. For the same reason the user must be allowed
+	 * to install plugins; some sites take that away from administrators.
 	 */
 	private static function allowed() {
 		if ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) {
 			return false;
 		}
-		if ( ! is_user_logged_in() ) {
+		if ( ! is_user_logged_in() || ! current_user_can( 'install_plugins' ) ) {
 			return false;
 		}
 		if ( is_multisite() ) {
