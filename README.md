@@ -2,9 +2,9 @@
 
 # Terminal for WP-CLI
 
-**Run WP-CLI commands from the WordPress admin, without SSH.** A WordPress plugin for shared hosting and restricted servers where you have no shell access.
+**Run WP-CLI commands from the WordPress admin, without SSH.** A WordPress plugin for shared hosting and restricted servers where you have no SSH or shell access.
 
-Type a [WP-CLI](https://wp-cli.org/) command on a page in wp-admin, watch its output as it arrives, and download the files it creates.
+It adds a WP-CLI console to your WordPress dashboard: type a [WP-CLI](https://wp-cli.org/) command in the browser, watch its output as it arrives, and download the files it creates.
 
 ![Running a long WP-CLI command in the WordPress admin, with live output and a Stop button](.wordpress-org/screenshot-1.png)
 
@@ -79,7 +79,7 @@ Type commands with or without the leading `wp`:
 | Task | Command |
 |---|---|
 | Export the database | `wp db export` |
-| Preview replacing the old address after a move | `wp search-replace 'https://old.example' 'https://new.example' --dry-run` |
+| Search and replace the old URL in the database after a move (preview) | `wp search-replace 'https://old.example' 'https://new.example' --dry-run` |
 | Check WordPress files for changes | `wp core verify-checksums` |
 | Clear the object cache | `wp cache flush` |
 | Delete expired transients | `wp transient delete --expired` |
