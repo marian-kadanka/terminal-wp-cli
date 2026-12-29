@@ -1114,14 +1114,44 @@ JS
 		}
 		$line = 'Terminal for WP-CLI: ' . implode( ' ', $parts );
 
-		$dest     = (string) ini_get( 'error_log' );
-		$in_site  = false;
-		if ( '' !== $dest && '/' === $dest[0] ) {
-			$dir     = realpath( dirname( $dest ) );
-			$root    = realpath( ABSPATH );
-			$in_site = $dir && $root && ( $dir === $root || 0 === strpos( $dir . '/', rtrim( $root, '/' ) . '/' ) );
+		error_log( $line, self::is_inside( (string) ini_get( 'error_log' ), ABSPATH ) ? 4 : 0 );
+	}
+
+	/**
+	 * Whether a file is in a folder or in one of its subfolders.
+	 *
+	 * @param string $file   Absolute path; the file need not exist. False for '' and relative paths.
+	 * @param string $folder Absolute path. False for '', which is what an unknown folder is.
+	 * @return bool
+	 */
+	private static function is_inside( $file, $folder ) {
+		if ( '' === $file || '/' !== $file[0] || '' === $folder ) {
+			return false;
 		}
-		error_log( $line, $in_site ? 4 : 0 );
+		$dir  = realpath( dirname( $file ) );
+		$root = realpath( $folder );
+		return $dir && $root && 0 === strpos( $dir . '/', rtrim( $root, '/' ) . '/' );
+	}
+
+	/**
+	 * The log file log() writes to, when it is in the public folder of the website.
+	 *
+	 * @return string Absolute path, or '' when the log is elsewhere or its place is unknown: with no
+	 *                error_log setting, and for a file in the WordPress folder, log() writes to the
+	 *                web server's log, and PHP can't tell where that is.
+	 */
+	private static function public_log() {
+		$file = (string) ini_get( 'error_log' );
+		$web  = isset( $_SERVER['DOCUMENT_ROOT'] ) && is_string( $_SERVER['DOCUMENT_ROOT'] ) ? $_SERVER['DOCUMENT_ROOT'] : '';
+		if ( '' === $file || 'syslog' === $file ) {
+			return '';
+		}
+		if ( '/' !== $file[0] ) {
+			// PHP creates a file without a path in the folder of the running script, here wp-admin.
+			$file = getcwd() . '/' . $file;
+			return self::is_inside( $file, ABSPATH ) || self::is_inside( $file, $web ) ? $file : '';
+		}
+		return self::is_inside( $file, $web ) && ! self::is_inside( $file, ABSPATH ) ? $file : '';
 	}
 
 	/**
@@ -1443,9 +1473,17 @@ JS
 				}
 			}
 		}
+
+		$public_log = self::public_log();
 		?>
 		<div class="wrap">
 			<h1>WP-CLI</h1>
+			<?php if ( '' !== $public_log ) : ?>
+				<div class="notice notice-warning">
+					<p><strong>⚠️ The log of this plugin may be public.</strong> Every command, download and deletion is written to <code><?= self::h( $public_log ) ?></code>, which is in the public folder of the website. Unless the server blocks access to this file, anyone can read it in a browser.</p>
+					<p>Ask your host to move the log or block access to it. Until then, don't type passwords, API keys or other secrets in commands.</p>
+				</div>
+			<?php endif; ?>
 			<div style="line-height:2">
 				PHP: <code><?php echo esc_html( $php ); ?></code><br>
 				WP-CLI: <?php if ( '' !== $wpcli['path'] ) : ?>
