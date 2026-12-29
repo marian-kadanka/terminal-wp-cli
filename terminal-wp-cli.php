@@ -535,6 +535,7 @@ final class Terminal_WP_CLI {
 	 */
 	private static function run_proc_open( array $argv, $keepalive = false ) {
 		$spec  = [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
+		// phpcs:ignore Generic.PHP.ForbiddenFunctions.Found -- Running WP-CLI is the plugin's purpose; the argument array starts it without a shell.
 		$proc  = @proc_open( $argv, $spec, $pipes, self::workdir(), self::child_env() );
 		if ( ! is_resource( $proc ) ) {
 			$err = error_get_last();
@@ -835,6 +836,7 @@ final class Terminal_WP_CLI {
 
 		$cmd  = array_merge( [ self::php_bin(), __DIR__ . '/runner.php', 'spawn', $dir, '--' ], $argv );
 		$spec = [ 0 => [ 'pipe', 'r' ], 1 => [ 'file', $dir . '/runner.log', 'a' ], 2 => [ 'file', $dir . '/runner.log', 'a' ] ];
+		// phpcs:ignore Generic.PHP.ForbiddenFunctions.Found -- Starts runner.php, which runs WP-CLI in the background; the argument array needs no shell.
 		$proc = @proc_open( $cmd, $spec, $pipes, self::workdir(), self::child_env() );
 		if ( ! is_resource( $proc ) ) {
 			$err = error_get_last();

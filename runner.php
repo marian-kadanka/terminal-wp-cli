@@ -100,6 +100,7 @@ function terminal_wp_cli_job_write( $dir, $name, $data ) {
 }
 
 if ( 'spawn' === $mode ) {
+	// phpcs:ignore Generic.PHP.ForbiddenFunctions.Found -- Starts this file again as a separate process, so that the page need not wait for the command.
 	$child = proc_open(
 		array_merge( [ PHP_BINARY, __FILE__, 'run', $dir, '--' ], $cmd ),
 		[ 0 => [ 'pipe', 'r' ], 1 => [ 'file', "$dir/runner.log", 'a' ], 2 => [ 'file', "$dir/runner.log", 'a' ] ],
@@ -118,6 +119,7 @@ if ( 'spawn' === $mode ) {
 // process and the programs it has started are gone, even if they were killed.
 $lock = fopen( "$dir/lock", 'w' );
 flock( $lock, LOCK_EX );
+// phpcs:ignore Generic.PHP.ForbiddenFunctions.Found -- Running WP-CLI is the plugin's purpose; the argument array starts it without a shell.
 $proc = proc_open(
 	$cmd,
 	[ 0 => [ 'pipe', 'r' ], 1 => [ 'file', "$dir/stdout", 'w' ], 2 => [ 'file', "$dir/stderr", 'w' ] ],
