@@ -745,30 +745,33 @@ final class Terminal_WP_CLI {
 	var out = document.getElementById('terminal-wp-cli-out'), err = document.getElementById('terminal-wp-cli-err');
 	var errWrap = document.getElementById('terminal-wp-cli-err-wrap'), status = document.getElementById('terminal-wp-cli-status');
 	var stop = document.getElementById('terminal-wp-cli-stop');
-	var outOff = 0, errOff = 0, failures = 0;
+	var outOff = 0, errOff = 0, failures = 0, started = Date.now(), clock;
 
 	function post(action, extra) {
 		var body = new URLSearchParams(Object.assign({ action: action, job: job, _wpnonce: nonce }, extra || {}));
 		return fetch(url, { method: 'POST', credentials: 'same-origin', body: body }).then(function (r) { return r.json(); });
 	}
+	// Counted here because a command that locks the database, such as db export, can hold up the poll requests.
+	function tick() {
+		status.textContent = 'Running… ' + Math.floor((Date.now() - started) / 1000) + ' s' + (failures ? ' (connection problem, retry ' + failures + ')' : '');
+	}
 	function poll() {
 		post('terminal_wp_cli_poll', { out: outOff, err: errOff }).then(function (res) {
-			if (!res.success) { status.textContent = (res.data && res.data.message) || 'Error'; stop.remove(); return; }
+			if (!res.success) { clearInterval(clock); status.textContent = (res.data && res.data.message) || 'Error'; stop.remove(); return; }
 			var d = res.data; failures = 0;
 			if (d.out) { out.textContent += d.out; out.scrollTop = out.scrollHeight; }
 			if (d.err) { err.textContent += d.err; errWrap.hidden = false; }
 			outOff = d.out_off; errOff = d.err_off;
 			if (d.done) {
+				clearInterval(clock);
 				status.textContent = 'Finished after ' + d.elapsed + ' s, exit code ' + d.exit;
 				stop.remove();
 				document.getElementById('terminal-wp-cli-files').outerHTML = d.files;
 			} else {
-				status.textContent = 'Running… ' + d.elapsed + ' s';
 				setTimeout(poll, 1000);
 			}
 		}).catch(function () {
 			failures++;
-			status.textContent = 'Connection problem, retrying (' + failures + ')…';
 			setTimeout(poll, Math.min(10000, 1000 * failures));
 		});
 	}
@@ -778,6 +781,8 @@ final class Terminal_WP_CLI {
 			if (!res.success) { alert((res.data && res.data.message) || 'Could not stop the job.'); stop.disabled = false; }
 		});
 	});
+	tick();
+	clock = setInterval(tick, 1000);
 	poll();
 })();
 JS
