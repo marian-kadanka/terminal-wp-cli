@@ -16,6 +16,7 @@
  *   stdout  standard output
  *   stderr  error output
  *   exit    exit code, written when the command has finished
+ *   lock    locked while the command runs, so that the plugin does not delete the folder
  *
  * On PHP built with --enable-sigchild, the plugin also has WP-CLI load this file before
  * the command (its --require option), only for the exit code fix below.
@@ -113,7 +114,10 @@ if ( 'spawn' === $mode ) {
 	exit( 0 ); // Not waiting: the "run" copy continues on its own.
 }
 
-// Mode "run": start the WP-CLI command and wait for it.
+// Mode "run": start the WP-CLI command and wait for it. The system releases the lock when this
+// process and the programs it has started are gone, even if they were killed.
+$lock = fopen( "$dir/lock", 'w' );
+flock( $lock, LOCK_EX );
 $proc = proc_open(
 	$cmd,
 	[ 0 => [ 'pipe', 'r' ], 1 => [ 'file', "$dir/stdout", 'w' ], 2 => [ 'file', "$dir/stderr", 'w' ] ],

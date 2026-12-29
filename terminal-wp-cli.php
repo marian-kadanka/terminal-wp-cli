@@ -63,6 +63,8 @@ final class Terminal_WP_CLI {
 	const NONCE_INSTALL  = 'terminal_wp_cli_install';
 	const NONCE_JOB      = 'terminal_wp_cli_job';
 
+	const CLEANUP_HOOK = 'terminal_wp_cli_cleanup';
+
 	// Official WP-CLI stable build and its checksum (WP-CLI install instructions:
 	// https://make.wordpress.org/cli/handbook/guides/installing/).
 	const PHAR_URL     = 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar';
@@ -81,6 +83,7 @@ final class Terminal_WP_CLI {
 				self::ajax_stop();
 			}
 		}, PHP_INT_MIN );
+		add_action( self::CLEANUP_HOOK, [ __CLASS__, 'cleanup_jobs' ] );
 	}
 
 	/**
@@ -142,6 +145,7 @@ final class Terminal_WP_CLI {
 
 	/** Runs when the plugin is deleted: removes the downloaded WP-CLI and the background job output. */
 	public static function uninstall() {
+		wp_clear_scheduled_hook( self::CLEANUP_HOOK );
 		$dirs = [ self::download_dir() ];
 		if ( self::is_own_folder( self::jobs_dir() ) ) {
 			$dirs[] = self::jobs_dir();
@@ -751,22 +755,50 @@ final class Terminal_WP_CLI {
 		return self::is_own_folder( self::jobs_dir() ) && is_dir( $dir ) ? $dir : '';
 	}
 
-	/** Deletes job folders older than a day. */
-	private static function cleanup_jobs() {
+	/**
+	 * Deletes a job folder with the command's output.
+	 *
+	 * @param string $dir Job folder, inside a jobs folder that is_own_folder() has confirmed.
+	 */
+	private static function delete_job( $dir ) {
+		foreach ( (array) @scandir( $dir ) as $f ) {
+			if ( '.' !== $f && '..' !== $f ) {
+				@unlink( $dir . '/' . $f );
+			}
+		}
+		@rmdir( $dir );
+	}
+
+	/**
+	 * Deletes output no page has collected, a day after the command ended (see ajax_poll() for
+	 * the usual case). Runs as a WordPress scheduled event and when the plugin's page is opened.
+	 */
+	public static function cleanup_jobs() {
 		$base = self::jobs_dir();
 		if ( ! self::is_own_folder( $base ) ) {
 			return;
 		}
+		$left = false;
 		foreach ( (array) @scandir( $base ) as $id ) {
 			$dir = $base . '/' . $id;
-			if ( 1 === preg_match( '/^[a-f0-9]{32}$/', $id ) && is_dir( $dir ) && @filemtime( $dir ) < time() - DAY_IN_SECONDS ) {
-				foreach ( (array) @scandir( $dir ) as $f ) {
-					if ( '.' !== $f && '..' !== $f ) {
-						@unlink( $dir . '/' . $f );
-					}
-				}
-				@rmdir( $dir );
+			if ( 1 !== preg_match( '/^[a-f0-9]{32}$/', $id ) || ! is_dir( $dir ) ) {
+				continue;
 			}
+			// runner.php holds this lock while the command runs, however long that takes.
+			$running = 0;
+			$lock    = @fopen( $dir . '/lock', 'r' );
+			if ( $lock ) {
+				flock( $lock, LOCK_SH | LOCK_NB, $running );
+				fclose( $lock );
+			}
+			if ( ! $running && @filemtime( $dir ) < time() - DAY_IN_SECONDS ) {
+				self::delete_job( $dir );
+			} else {
+				$left = true;
+			}
+		}
+		if ( $left && ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
+			wp_schedule_single_event( time() + HOUR_IN_SECONDS, self::CLEANUP_HOOK );
 		}
 	}
 
@@ -795,6 +827,11 @@ final class Terminal_WP_CLI {
 		}
 		file_put_contents( $dir . '/started', (string) time() );
 		file_put_contents( $dir . '/args.json', wp_json_encode( self::redact( $args ) ) );
+
+		// Set before the command starts, because `db export` locks the database.
+		if ( ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
+			wp_schedule_single_event( time() + DAY_IN_SECONDS, self::CLEANUP_HOOK );
+		}
 
 		$cmd  = array_merge( [ self::php_bin(), __DIR__ . '/runner.php', 'spawn', $dir, '--' ], $argv );
 		$spec = [ 0 => [ 'pipe', 'r' ], 1 => [ 'file', $dir . '/runner.log', 'a' ], 2 => [ 'file', $dir . '/runner.log', 'a' ] ];
@@ -846,10 +883,15 @@ final class Terminal_WP_CLI {
 
 	/**
 	 * AJAX: new output since the given offsets, and whether the job has finished.
-	 * Output is sent in pieces of at most 512 KB per poll.
+	 * Output is sent in pieces of at most 512 KB per poll. When the page has all of it, it sends
+	 * one more request with "received", and the job folder is deleted.
 	 */
 	public static function ajax_poll() {
 		$dir = self::ajax_guard();
+		if ( '' !== self::req_string( $_REQUEST, 'received' ) && is_file( $dir . '/exit' ) ) {
+			self::delete_job( $dir );
+			wp_send_json_success();
+		}
 		list( $out, $out_off ) = self::read_from( $dir . '/stdout', max( 0, (int) self::req_string( $_REQUEST, 'out' ) ), 524288 );
 		list( $err, $err_off ) = self::read_from( $dir . '/stderr', max( 0, (int) self::req_string( $_REQUEST, 'err' ) ), 524288 );
 
@@ -952,6 +994,7 @@ final class Terminal_WP_CLI {
 				status.textContent = 'Finished after ' + d.elapsed + ' s, exit code ' + d.exit;
 				stop.remove();
 				document.getElementById('terminal-wp-cli-files').outerHTML = d.files;
+				post('terminal_wp_cli_poll', { received: 1 }).catch(function () {});
 			} else {
 				setTimeout(poll, 1000);
 			}
