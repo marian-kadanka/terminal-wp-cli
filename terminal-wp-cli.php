@@ -716,17 +716,28 @@ final class Terminal_WP_CLI {
 		] );
 	}
 
-	/** AJAX: Stop button. Sends SIGTERM to the WP-CLI process of the job. */
+	/** AJAX: Stop button. Sends SIGTERM to the WP-CLI process of the job and to the programs it has started. */
 	public static function ajax_stop() {
 		$dir = self::ajax_guard();
 		$pid = (int) @file_get_contents( $dir . '/pid' );
 		if ( $pid < 2 || is_file( $dir . '/exit' ) ) {
 			wp_send_json_error( [ 'message' => 'The job is not running.' ] );
 		}
+		// Programs started by WP-CLI, such as mysqldump for db export, keep running when only WP-CLI is stopped.
+		$pids = [ $pid ];
+		$ps   = self::run_proc_open( [ 'ps', '-A', '-o', 'pid=', '-o', 'ppid=' ] );
+		preg_match_all( '/^\s*(\d+)\s+(\d+)\s*$/m', $ps['started'] ? $ps['stdout'] : '', $m );
+		$parents = array_combine( $m[1], $m[2] );
+		for ( $i = 0; $i < count( $pids ); $i++ ) {
+			$pids = array_merge( $pids, array_keys( $parents, (string) $pids[ $i ], true ) );
+		}
 		if ( function_exists( 'posix_kill' ) ) {
 			$ok = posix_kill( $pid, 15 );
+			foreach ( array_slice( $pids, 1 ) as $child ) {
+				posix_kill( $child, 15 );
+			}
 		} else {
-			$r  = self::run_proc_open( [ 'kill', '-TERM', (string) $pid ] );
+			$r  = self::run_proc_open( array_merge( [ 'kill', '-TERM' ], array_map( 'strval', $pids ) ) );
 			$ok = $r['started'] && 0 === $r['code'];
 		}
 		self::log( 'stop', [ 'job' => basename( $dir ), 'pid' => $pid, 'result' => $ok ? 'signal_sent' : 'failed' ] );
