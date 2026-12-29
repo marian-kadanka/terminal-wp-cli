@@ -259,6 +259,32 @@ final class Terminal_WP_CLI {
 	}
 
 	/**
+	 * Environment for the programs the plugin starts: that of this PHP process, without
+	 * PHPRC and the web request's headers, and with PATH and the database socket set.
+	 *
+	 * @return array Variable names and values.
+	 */
+	private static function child_env() {
+		$env = getenv();
+		// When the web server sets PHPRC to the site's php.ini, the CLI binary would load that
+		// ini instead of its own (wrong extension_dir -> Phar missing -> WP-CLI cannot start).
+		unset( $env['PHPRC'] );
+		// PHP-FPM puts the request's headers here, including the administrator's login cookie.
+		// A shell has none of them.
+		foreach ( array_keys( $env ) as $name ) {
+			if ( 1 === preg_match( '/^(REDIRECT_)*HTTP_/', $name ) ) {
+				unset( $env[ $name ] );
+			}
+		}
+		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '', true );
+		$socket      = self::mysql_socket();
+		if ( '' !== $socket ) {
+			$env['MYSQL_UNIX_PORT'] = $socket;
+		}
+		return $env;
+	}
+
+	/**
 	 * Folder for the downloaded WP-CLI: wp-content/uploads/terminal-wp-cli (on multisite,
 	 * the main site's uploads folder, so all sites share one copy). Not the plugin folder:
 	 * WordPress deletes that on every plugin update.
@@ -500,18 +526,7 @@ final class Terminal_WP_CLI {
 	 */
 	private static function run_proc_open( array $argv, $keepalive = false ) {
 		$spec  = [ 0 => [ 'pipe', 'r' ], 1 => [ 'pipe', 'w' ], 2 => [ 'pipe', 'w' ] ];
-		// Same environment as this PHP process, minus PHPRC: when the web server sets
-		// PHPRC to the site's php.ini, the CLI binary would load that ini instead of
-		// its own (wrong extension_dir -> Phar missing -> WP-CLI cannot start).
-		$env = getenv();
-		unset( $env['PHPRC'] );
-		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '', true );
-		$socket      = self::mysql_socket();
-		if ( '' !== $socket ) {
-			$env['MYSQL_UNIX_PORT'] = $socket;
-		}
-
-		$proc  = @proc_open( $argv, $spec, $pipes, self::workdir(), $env );
+		$proc  = @proc_open( $argv, $spec, $pipes, self::workdir(), self::child_env() );
 		if ( ! is_resource( $proc ) ) {
 			$err = error_get_last();
 			return [ 'started' => false, 'error' => $err ? $err['message'] : 'proc_open() failed' ];
@@ -748,17 +763,9 @@ final class Terminal_WP_CLI {
 		file_put_contents( $dir . '/started', (string) time() );
 		file_put_contents( $dir . '/args.json', wp_json_encode( self::redact( $args ) ) );
 
-		$env = getenv();
-		unset( $env['PHPRC'] );
-		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '', true );
-		$socket      = self::mysql_socket();
-		if ( '' !== $socket ) {
-			$env['MYSQL_UNIX_PORT'] = $socket;
-		}
-
 		$cmd  = array_merge( [ self::php_bin(), __DIR__ . '/runner.php', 'spawn', $dir, '--' ], $argv );
 		$spec = [ 0 => [ 'pipe', 'r' ], 1 => [ 'file', $dir . '/runner.log', 'a' ], 2 => [ 'file', $dir . '/runner.log', 'a' ] ];
-		$proc = @proc_open( $cmd, $spec, $pipes, self::workdir(), $env );
+		$proc = @proc_open( $cmd, $spec, $pipes, self::workdir(), self::child_env() );
 		if ( ! is_resource( $proc ) ) {
 			$err = error_get_last();
 			return [ 'ok' => false, 'argv' => $argv, 'error' => $err ? $err['message'] : 'proc_open() failed' ];
