@@ -1,3 +1,9 @@
 # Local working notes and development files, not part of the plugin.
 /CLAUDE.md
 /dev/
+
+# Installed by Composer and npm for the tests.
+/tests/vendor/
+/tests/composer.lock
+/tests/browser/node_modules/
+/tests/browser/package-lock.json

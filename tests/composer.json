@@ -1,0 +1,11 @@
+{
+	"name": "marian-kadanka/terminal-wp-cli-tests",
+	"description": "PHP tests of the WordPress plugin Terminal for WP-CLI.",
+	"license": "GPL-2.0-or-later",
+	"require-dev": {
+		"phpunit/phpunit": "^9.6"
+	},
+	"scripts": {
+		"test": "phpunit"
+	}
+}

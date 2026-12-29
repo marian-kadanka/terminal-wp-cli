@@ -1,0 +1,31 @@
+# Runs the PHP tests on every push and pull request, on every PHP version the plugin supports.
+name: Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - name: Check the syntax of the plugin's files
+        run: for file in *.php; do php -l "$file" || exit 1; done
+      - name: Install PHPUnit
+        run: composer install --no-interaction --no-progress
+        working-directory: tests
+      - name: Run the tests
+        run: vendor/bin/phpunit
+        working-directory: tests
