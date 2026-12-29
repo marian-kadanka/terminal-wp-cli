@@ -142,7 +142,11 @@ final class Terminal_WP_CLI {
 
 	/** Runs when the plugin is deleted: removes the downloaded WP-CLI and the background job output. */
 	public static function uninstall() {
-		foreach ( [ self::download_dir(), self::jobs_dir() ] as $dir ) {
+		$dirs = [ self::download_dir() ];
+		if ( self::is_own_folder( self::jobs_dir() ) ) {
+			$dirs[] = self::jobs_dir();
+		}
+		foreach ( $dirs as $dir ) {
 			if ( is_link( $dir ) ) {
 				@unlink( $dir );
 				continue;
@@ -716,18 +720,43 @@ final class Terminal_WP_CLI {
 		return rtrim( get_temp_dir(), '/' ) . '/terminal-wp-cli-' . substr( wp_hash( 'terminal-wp-cli-jobs' ), 0, 12 );
 	}
 
+	/**
+	 * Whether a folder belongs to the account PHP runs under. In a temp folder shared by several
+	 * hosting accounts, another account could have created a folder with the same name.
+	 *
+	 * @param string $dir Folder to check. A symlink counts as not ours.
+	 * @return bool
+	 */
+	private static function is_own_folder( $dir ) {
+		$stat = @lstat( $dir );
+		if ( ! $stat || 0040000 !== ( $stat['mode'] & 0170000 ) ) {   // 0040000 = a real folder
+			return false;
+		}
+		// Whoever owns a new folder is the account. The posix functions can be missing.
+		$probe = rtrim( get_temp_dir(), '/' ) . '/terminal-wp-cli-' . bin2hex( random_bytes( 16 ) );
+		if ( ! @mkdir( $probe, 0700 ) ) {
+			return false;
+		}
+		$own = fileowner( $probe ) === $stat['uid'];
+		rmdir( $probe );
+		return $own;
+	}
+
 	/** Job folder for a job ID, or '' when the ID is malformed or the job does not exist. */
 	private static function job_dir( $id ) {
 		if ( 1 !== preg_match( '/^[a-f0-9]{32}$/', (string) $id ) ) {
 			return '';
 		}
 		$dir = self::jobs_dir() . '/' . $id;
-		return is_dir( $dir ) ? $dir : '';
+		return self::is_own_folder( self::jobs_dir() ) && is_dir( $dir ) ? $dir : '';
 	}
 
 	/** Deletes job folders older than a day. */
 	private static function cleanup_jobs() {
 		$base = self::jobs_dir();
+		if ( ! self::is_own_folder( $base ) ) {
+			return;
+		}
 		foreach ( (array) @scandir( $base ) as $id ) {
 			$dir = $base . '/' . $id;
 			if ( 1 === preg_match( '/^[a-f0-9]{32}$/', $id ) && is_dir( $dir ) && @filemtime( $dir ) < time() - DAY_IN_SECONDS ) {
@@ -750,8 +779,11 @@ final class Terminal_WP_CLI {
 	private static function start_job( array $args ) {
 		$argv = self::build_argv( $args );
 		$base = self::jobs_dir();
-		if ( ! is_dir( $base ) && ! @mkdir( $base, 0700, true ) ) {
-			return [ 'ok' => false, 'argv' => $argv, 'error' => 'Could not create ' . $base ];
+		if ( ! is_dir( $base ) ) {
+			@mkdir( $base, 0700, true );
+		}
+		if ( ! self::is_own_folder( $base ) ) {
+			return [ 'ok' => false, 'argv' => $argv, 'error' => 'Could not create ' . $base . ', or it belongs to another account' ];
 		}
 		if ( ! is_file( $base . '/index.php' ) ) {
 			@file_put_contents( $base . '/index.php', "<?php\n// Silence is golden.\n" );   // in case the temp folder is web-accessible
