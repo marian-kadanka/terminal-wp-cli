@@ -839,8 +839,11 @@ final class Terminal_WP_CLI {
 
 		$cmd  = array_merge( [ self::php_bin(), __DIR__ . '/runner.php', 'spawn', $dir, '--' ], $argv );
 		$spec = [ 0 => [ 'pipe', 'r' ], 1 => [ 'file', $dir . '/runner.log', 'a' ], 2 => [ 'file', $dir . '/runner.log', 'a' ] ];
+		// SHELL_PIPE=0 makes WP-CLI print aligned tables, colours and progress bars, as in a
+		// terminal COLUMNS characters wide. terminal() in the page's script displays them.
+		$env  = array_merge( self::child_env(), [ 'SHELL_PIPE' => '0', 'COLUMNS' => '120' ] );
 		// phpcs:ignore Generic.PHP.ForbiddenFunctions.Found -- Starts runner.php, which runs WP-CLI in the background; the argument array needs no shell.
-		$proc = @proc_open( $cmd, $spec, $pipes, self::workdir(), self::child_env() );
+		$proc = @proc_open( $cmd, $spec, $pipes, self::workdir(), $env );
 		if ( ! is_resource( $proc ) ) {
 			$err = error_get_last();
 			return [ 'ok' => false, 'argv' => $argv, 'error' => $err ? $err['message'] : 'proc_open() failed' ];
@@ -979,6 +982,62 @@ final class Terminal_WP_CLI {
 	var stop = document.getElementById('terminal-wp-cli-stop');
 	var outOff = 0, errOff = 0, failures = 0, started = Date.now(), clock;
 
+	/**
+	 * Shows program output the way a terminal does: colours, and progress bars that redraw their line.
+	 *
+	 * @param {HTMLElement} pre Element the output is added to.
+	 * @return {function(string)} Adds the next piece of output; a piece may end inside a colour code.
+	 */
+	function terminal(pre) {
+		var colors = ['#a7aaad', '#ff8085', '#68de7c', '#f2d675', '#72aee6', '#e6a1f0', '#70d6e0', '#ffffff'];
+		var style = {}, line = [], redraw = false, rest = '';
+
+		// A colour code is ESC [ numbers m, e.g. ESC[32;1m for bold green and ESC[0m for the end of it.
+		function setStyle(codes) {
+			codes.split(';').forEach(function (c) {
+				c = +c;
+				if (c === 0) { style = {}; }
+				else if (c === 1) { style.fontWeight = 'bold'; }
+				else if (c === 4) { style.textDecoration = 'underline'; }
+				else if (c >= 30 && c <= 37) { style.color = colors[c - 30]; }
+				else if (c >= 40 && c <= 47) { style.backgroundColor = colors[c - 40]; }
+			});
+		}
+		return function (text) {
+			var added = document.createDocumentFragment();
+			text = rest + text;
+			rest = (/\x1b(\[[\d;?]*)?$/.exec(text) || [''])[0];
+			text.slice(0, text.length - rest.length).split(/(\x1b\[[\d;?]*[A-Za-z]|\r|\n)/).forEach(function (part) {
+				if (part === '\r') {
+					redraw = true;
+				} else if (part === '\n') {
+					added.append(part);
+					line = [];
+					redraw = false;
+				} else if (/^\x1b\[/.test(part)) {
+					if (/^\x1b\[[\d;]*m$/.test(part)) { setStyle(part.slice(2, -1)); }
+				} else if (part) {
+					if (redraw) {
+						line.forEach(function (node) { node.remove(); });
+						line = [];
+						redraw = false;
+					}
+					var node = document.createTextNode(part);
+					if (Object.keys(style).length) {
+						node = document.createElement('span');
+						node.textContent = part;
+						Object.assign(node.style, style);
+						if (style.backgroundColor) { node.style.color = '#1d2327'; }
+					}
+					added.append(node);
+					line.push(node);
+				}
+			});
+			pre.append(added);
+		};
+	}
+	var showOut = terminal(out), showErr = terminal(err);
+
 	function post(action, extra) {
 		var body = new URLSearchParams(Object.assign({ action: action, job: job, _wpnonce: nonce }, extra || {}));
 		return fetch(url, { method: 'POST', credentials: 'same-origin', body: body }).then(function (r) { return r.json(); });
@@ -991,8 +1050,8 @@ final class Terminal_WP_CLI {
 		post('terminal_wp_cli_poll', { out: outOff, err: errOff }).then(function (res) {
 			if (!res.success) { clearInterval(clock); status.textContent = (res.data && res.data.message) || 'Error'; stop.remove(); return; }
 			var d = res.data; failures = 0;
-			if (d.out) { out.textContent += d.out; out.scrollTop = out.scrollHeight; }
-			if (d.err) { err.textContent += d.err; errWrap.hidden = false; }
+			if (d.out) { showOut(d.out); out.scrollTop = out.scrollHeight; }
+			if (d.err) { showErr(d.err); errWrap.hidden = false; }
 			outOff = d.out_off; errOff = d.err_off;
 			if (d.done) {
 				clearInterval(clock);
