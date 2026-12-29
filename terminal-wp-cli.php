@@ -72,9 +72,15 @@ final class Terminal_WP_CLI {
 		add_action( 'admin_menu', [ __CLASS__, 'menu' ] );
 		// Download goes through wp-admin/admin-post.php so headers can be sent before any admin HTML.
 		add_action( 'admin_post_terminal_wp_cli_download', [ __CLASS__, 'download' ] );
-		// Background jobs: output polling and Stop (logged-in users only; no _nopriv hooks).
+		// Background jobs: output polling (logged-in users only; no _nopriv hook).
 		add_action( 'wp_ajax_terminal_wp_cli_poll', [ __CLASS__, 'ajax_poll' ] );
-		add_action( 'wp_ajax_terminal_wp_cli_stop', [ __CLASS__, 'ajax_stop' ] );
+		// Stop runs before other plugins start their work. `db export` locks the tables, so a
+		// plugin that writes to the database would hold up the request until the export ends.
+		add_action( 'plugins_loaded', function () {
+			if ( wp_doing_ajax() && 'terminal_wp_cli_stop' === self::req_string( $_REQUEST, 'action' ) ) {
+				self::ajax_stop();
+			}
+		}, PHP_INT_MIN );
 	}
 
 	/**
