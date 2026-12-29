@@ -1,6 +1,5 @@
-# Local working notes and development files, not part of the plugin.
-/CLAUDE.md
-/dev/
+# Local working notes, not part of the plugin.
+/.claude/
 
 # Installed by Composer and npm for the tests.
 /tests/vendor/

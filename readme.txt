@@ -1,7 +1,7 @@
 === Terminal for WP-CLI ===
 Contributors: mariankadanka
 Donate link: https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=marian.kadanka@gmail.com&item_name=Donation+for+Marian+Kadanka
-Tags: wp-cli, cli, console, terminal, database
+Tags: wp-cli, terminal, command line, console, shared hosting
 Requires at least: 5.3
 Tested up to: 7.2
 Requires PHP: 7.4
@@ -9,107 +9,131 @@ Stable tag: 1.8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Run WP-CLI commands from the WordPress admin (Tools > WP-CLI). Uses the host's WP-CLI or a one-click download; file list; audit log.
+Run WP-CLI commands from the WordPress admin, without SSH. Made for shared hosting and restricted servers where you have no shell access.
 
 == Description ==
 
-Terminal for WP-CLI adds a page under **Tools > WP-CLI** (on multisite: **Network Admin > Settings > WP-CLI**) where administrators can run [WP-CLI](https://wp-cli.org/) commands on sites without SSH access, see their output, and download or delete files that commands create (for example a `wp db export` dump).
+**Terminal for WP-CLI lets you run [WP-CLI](https://wp-cli.org/) commands in your browser, on servers where you can't log in with SSH.** Type a command on a page in the WordPress admin, watch its output as it arrives, and download the files it creates.
+
+**⚠️ Warning: every command you run is written to the server's error log**, with your user name and IP address. So are stopped commands, downloads, deletions and refused access. On a host that isn't set up properly, anyone may be able to open that log in a browser. Don't type passwords, API keys or other secrets in commands, and make sure the log is not public, or ask your host. The plugin's page shows a warning when it finds that the log is in the public folder of the website.
+
+= Why this plugin exists =
+
+WP-CLI is the command line tool for WordPress. It exports databases, replaces URLs after a move, updates plugins and does many other jobs that are slow or impossible in the admin. Normally you need shell access to use it, and many hosting plans don't include that.
+
+Plugins that open a web shell, such as WPTerm, are a good answer on many servers, but not on all. They send every command through a system shell, using PHP functions such as `exec` or `shell_exec`. Some hosts disable those functions or refuse shell commands.
+
+This plugin does one thing only: it runs WP-CLI. It starts WP-CLI directly as a PHP program, without a shell, so it can also work on servers where a web shell doesn't. The host still has to let PHP start programs, see Requirements below.
+
+= What you can do with it =
+
+* Export the database: `wp db export`
+* Replace the old address after moving a site: `wp search-replace 'https://old.example' 'https://new.example'` (add `--dry-run` to see the number of changes first)
+* Update plugins: `wp plugin update --all`
+* Turn off a plugin that causes trouble: `wp plugin deactivate plugin-name`
+* Check WordPress files for changes: `wp core verify-checksums`
+* Clear the object cache and expired transients: `wp cache flush`, `wp transient delete --expired`
+* See scheduled events: `wp cron event list`
+
+All commands are listed in the [WP-CLI command reference](https://developer.wordpress.org/cli/commands/).
 
 = Features =
 
-* Type a command with or without the leading `wp`, e.g. `plugin list` or `wp db export`.
-* Long commands do not time out: each command runs as a background job, independent of PHP's and the web server's request time limits. Output appears while the command runs, and a Stop button ends it.
-* Output and error output (STDOUT and STDERR) are shown separately, together with the exit code.
-* Uses the host's own `wp` command when there is one. Otherwise the "Download WP-CLI" button downloads the official build, verifies its SHA-512 checksum and saves it to `wp-content/uploads/terminal-wp-cli/`. A downloaded copy is used in preference to the host's `wp`.
-* Commands run without a shell: arguments are passed to PHP directly with `proc_open()`. If the host refuses that, the plugin falls back to `popen()` with every unsafe argument quoted.
-* File list of the WordPress root folder, newest first, with Download and Delete. WordPress core files and server configuration files (`wp-config.php`, `index.php`, `wp-*.php`, `.htaccess`, `.user.ini`, `php.ini` and others) cannot be deleted.
-* Link to the [WP-CLI command reference](https://developer.wordpress.org/cli/commands/).
+* **Long commands keep running.** Each command runs in the background, outside the time limits for web pages. You see the output live and can end the command with a Stop button.
+* **WP-CLI in one click.** The plugin uses the server's own `wp` command if there is one. If not, a button downloads the official WP-CLI and verifies its checksum.
+* **Clear results.** Colours, aligned tables and progress bars look as they do in a terminal. Normal output and errors are shown separately, with the exit code.
+* **File list.** Download or delete files in the WordPress folder, such as database exports. WordPress core files in it and server configuration files are protected from deletion.
+* **Multisite.** Super administrators run commands for the whole network from Network Admin.
+* **Log.** Every command, download and deletion is written to the server's error log.
 
 = Security =
 
-* Only users with the administrator role who are allowed to install plugins can use it; on multisite, only super administrators.
-* The plugin is disabled entirely when `DISALLOW_FILE_MODS` is set, because WP-CLI can install and change code.
-* Every action (run, delete, download) is protected by a WordPress nonce.
-* Every command, delete, download, refused access and failed nonce check is written to the server's error log with `error_log()`, one line per event, starting with `Terminal for WP-CLI:`. Values of `--user_pass=`, `--password=` and similar options, and the value given to `config set`, are logged as `***`.
-* **Other secrets in a command are logged as typed**, for example a password inside `eval` or `db query`, or an API key given to `option update`. Anyone who can read the server's error log can see them.
+Like the plugin and theme editors, this plugin gives full control of the site: WP-CLI can run PHP code and database queries. That's why:
 
-Note: like the plugin and theme editors, this plugin gives administrators full control of the site, including running PHP code (`wp eval`) and database queries (`wp db query`).
+* Only users with the administrator role who are allowed to install plugins can use it; on multisite, only super administrators.
+* It is switched off completely when `DISALLOW_FILE_MODS` is set.
+* Every action is protected by a WordPress nonce.
+* Log lines start with `Terminal for WP-CLI:`. Values of password options such as `--user_pass=`, and the value given to `config set`, are logged as `***`.
+* **Other secrets in a command are logged as typed**, for example a password inside `eval` or an API key given to `option update`.
 
 = Requirements =
 
-* A PHP command-line (CLI) binary on the server.
-* `proc_open()` or `popen()` must be enabled and allowed by the host. Some hosts block starting programs from PHP; the plugin cannot work there.
+* A command line (CLI) version of PHP on the server.
+* A host that lets PHP start programs, with `proc_open()` or `popen()`. If both are blocked, the plugin can't work.
+
+It has been used on Linux and FreeBSD servers.
 
 = External services =
 
-This plugin connects to GitHub only when an administrator clicks the "Download WP-CLI" (or "Update WP-CLI") button on its page. It then downloads two files from `raw.githubusercontent.com`, the address given in the [WP-CLI installation instructions](https://make.wordpress.org/cli/handbook/guides/installing/):
+The plugin connects to GitHub only when an administrator clicks "Download WP-CLI" or "Update WP-CLI". It then downloads two files from the address given in the [WP-CLI installation instructions](https://make.wordpress.org/cli/handbook/guides/installing/):
 
-* `wp-cli.phar` – the current stable WP-CLI build: https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
-* `wp-cli.phar.sha512` – its published SHA-512 checksum, used to verify the download.
+* the current WP-CLI: https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+* its SHA-512 checksum: https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar.sha512
 
-No site data is sent; GitHub receives the usual information of an HTTP request (such as the server's IP address). GitHub [Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) and [Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+No site data is sent. GitHub receives what every web request contains, such as the server's IP address: [Terms of Service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service), [Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
-WP-CLI's source code: [github.com/wp-cli/wp-cli-bundle](https://github.com/wp-cli/wp-cli-bundle). WP-CLI and the packages it bundles are licensed under MIT or BSD-3-Clause, both GPL-compatible.
+= Source code and documentation =
+
+The source code, settings and technical details are [on GitHub](https://github.com/marian-kadanka/terminal-wp-cli). This is an independent plugin, not a product of the WP-CLI project.
 
 == Installation ==
 
-1. Upload the `terminal-wp-cli` folder to `/wp-content/plugins/`, or install the zip via Plugins > Add New > Upload Plugin.
-2. Activate the plugin.
-3. Open Tools > WP-CLI, or Network Admin > Settings > WP-CLI on multisite. If the page shows "WP-CLI: not found" (the host has no `wp` command), click "Download WP-CLI".
+1. In the WordPress admin, go to Plugins > Add New, find "Terminal for WP-CLI", install and activate it.
+2. Open **Tools > WP-CLI**. On multisite, open **Network Admin > Settings > WP-CLI**.
+3. If the page says that WP-CLI was not found, click "Download WP-CLI".
+4. Type `plugin list` and click Run to check that it works.
 
-Optional settings, in `wp-config.php`:
-
-* `define( 'TERMINAL_WP_CLI_PHP', '/usr/bin/php' );` – PHP CLI binary to use. Default: `/usr/phpXY/bin/php` matching the site's PHP version if it exists, then `php` from PATH, otherwise `php` in the folder where the site's PHP is installed.
-* `define( 'TERMINAL_WP_CLI_PHAR', '/path/to/wp-cli.phar' );` – WP-CLI to use, overriding both the downloaded copy and the host's `wp`.
-* `define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );` – PATH given to WP-CLI. Default: the server's PATH plus the standard system folders and the WordPress folder.
+No settings are needed. If the plugin picks the wrong PHP or WP-CLI, you can [set them in wp-config.php](https://github.com/marian-kadanka/terminal-wp-cli#settings).
 
 == Frequently Asked Questions ==
 
-= Which WP-CLI does the plugin run? =
+= Can I use WP-CLI without SSH? =
 
-The first one found of: `TERMINAL_WP_CLI_PHAR` from `wp-config.php`; the copy downloaded with the "Download WP-CLI" button; the host's own `wp` command, including one in the `bin` folder of the account's home folder or next to the WordPress folder; `wp-cli.phar` placed manually in this plugin's folder (for example added to the plugin zip before uploading it), in the folder above WordPress or in the WordPress folder; a file named `wp` in the WordPress folder. Files placed manually are used only when they are PHP files, as the official `wp-cli.phar` is. A copy in the plugin's folder is deleted when the plugin is updated. The page shows which one is used.
+Yes, that's what this plugin is for. It needs a server with command line PHP where PHP is allowed to start programs. You don't need SSH, FTP or a hosting control panel to run commands.
 
-= Which site do commands run on in a multisite network? =
+= WPTerm doesn't work on my server. Will this plugin? =
 
-The main site, as when you run WP-CLI in a shell. To run a command on another site, add `--url=<site address>`, for example `option get home --url=example.com/shop`. Some commands, such as `site list` or `plugin install`, work on the whole network.
+It may. WPTerm runs any shell command and needs one of the PHP functions `exec`, `shell_exec`, `system`, `passthru` or `popen`. This plugin runs only WP-CLI, and starts it without a shell, using `proc_open`. If the host blocks that function, the plugin tries `popen`. If both are blocked, it can't work.
 
-= Where do files created by commands go? =
+= Can I run other commands, such as ls or git? =
 
-The working directory is the WordPress root folder. That folder is usually public, so delete dumps after downloading them, or write them elsewhere with an absolute path (`wp db export /path/outside/webroot/backup.sql`).
+No, only WP-CLI commands. Pipes, redirects and variables don't work either, because no shell is involved.
 
-= How are long-running commands handled? =
+= Where are the files that commands create? =
 
-The command is started in the background by `runner.php` (run with the PHP CLI binary), and the page fetches new output every second. Closing the page does not stop the command; the Stop button does. While the command runs, its output is kept in WordPress's temporary folder (usually the system `/tmp`), in a folder only the account PHP runs under can open. It is deleted as soon as the page has shown all of it. If the page was closed before that, a WordPress scheduled event deletes it about a day after the command ended. If the host does not allow starting the command in the background, it runs inside the page request instead: PHP's time limit is lifted, the command keeps running if the browser disconnects, and a short keepalive comment is sent every 10 seconds so the web server's read timeout does not end it. A total request time limit set by the server (for example PHP-FPM's `request_terminate_timeout`) cannot be changed by a plugin and still applies.
+In the WordPress folder, unless you give another path. The plugin's page lists them with Download and Delete buttons. That folder is usually public, so delete database exports once you have downloaded them.
+
+= What happens to a long command if I close the page? =
+
+It keeps running, but you can't get back to its output, so leave the page open if you need it. The plugin deletes the output about a day after the command ended.
+
+If the host doesn't allow background programs, the command runs while the page loads. The server's own time limit can then end it.
 
 = A command asks for confirmation and stops =
 
-Commands get no keyboard input. Add `--yes` to commands that ask for confirmation.
+Commands get no keyboard input. Add `--yes` to the command to confirm in advance. Check the command first: WP-CLI asks mostly before it deletes something.
 
-= "Class Phar not found" =
+= Which site do commands run on in a multisite network? =
 
-The PHP CLI binary is loading a configuration that does not enable the Phar extension. The plugin removes the `PHPRC` environment variable for this reason; if the error remains, point `TERMINAL_WP_CLI_PHP` to a PHP CLI binary that has Phar.
-
-= "The mysqldump or mariadb-dump binary is not available" =
-
-WP-CLI finds these programs only through PATH. The plugin adds the standard system folders and the WordPress folder to it, so if the server has neither program, an executable `mysqldump` uploaded to the WordPress folder is used. For any other folder, set `TERMINAL_WP_CLI_PATH`.
-
-On hosts whose PHP is built with `--enable-sigchild`, WP-CLI 3 can show this error although the program is in PATH. The plugin works around it, see the next question. If the error remains there, the host's command line PHP may have neither the `pcntl` nor the `FFI` extension enabled; WP-CLI 2.12 does not have this problem.
-
-= "'mariadb-dump': No such file or directory" =
-
-This is a bug in WP-CLI 2.12.0 (https://github.com/wp-cli/wp-cli/issues/6097), fixed in WP-CLI 3.0.0. It affects servers with MariaDB older than 10.5, for example OVH shared hosting, where the program is still called `mysqldump`. Before each `wp db` command, the plugin runs `mariadb-dump --version`. If there is no such program, it has WP-CLI load `use-mysqldump.php` before the command, which makes WP-CLI use `mysqldump`.
-
-= Why does the plugin use pcntl or FFI? =
-
-Only to get correct exit codes on hosts whose PHP is built with `--enable-sigchild` (for example OVH shared hosting). On other hosts this code is skipped.
-
-Every program reports an exit code when it ends; 0 means success. PHP built with that option has its own handler for the system's "a program has ended" signal (SIGCHLD), and that handler discards the exit code. PHP then often reports -1 even when the program succeeded. WP-CLI 3 checks these codes, so it decides that `mysqldump` is not available and `wp db export` fails.
-
-PHP has no setting to switch the handler off. On such hosts, `runner.php` therefore restores the system's default handling of that one signal, for itself and, loaded with WP-CLI's `--require` option, for WP-CLI: with `pcntl_signal()` if the `pcntl` extension is available, otherwise by calling the C function `signal()` through the `FFI` extension. This happens only in the command line processes the plugin starts, never in the PHP that serves the website, and nothing from the request is passed to it. If neither extension is available, nothing changes.
+The main site, as in a shell. For another site, add `--url=<site address>`, for example `wp option get home --url=example.com/shop`.
 
 = Commands fail with "Permission denied" =
 
-The host refuses to start the command. Ask the host whether running PHP CLI commands from PHP is allowed.
+The host refuses to start the program. Ask the host whether running command line PHP from PHP is allowed.
+
+= "The mysqldump or mariadb-dump binary is not available" =
+
+`wp db export` needs one of these programs on the server. If the server has neither, you can upload an executable `mysqldump` to the WordPress folder. More in [Troubleshooting](https://github.com/marian-kadanka/terminal-wp-cli#troubleshooting).
+
+= Why does the code use pcntl or FFI? =
+
+Only to get correct exit codes on hosts such as OVH, whose PHP discards them. It affects only the command line programs the plugin starts, never the PHP that serves the website. [Full explanation](https://github.com/marian-kadanka/terminal-wp-cli#exit-codes-pcntl-and-ffi).
+
+== Screenshots ==
+
+1. A long command while it runs: live output, elapsed time and the Stop button.
+2. A finished database export, with the file ready to download or delete.
+3. A list of plugins, shown as an aligned table like in a terminal.
 
 == Changelog ==
 

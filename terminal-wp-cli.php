@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       Terminal for WP-CLI
- * Plugin URI:        https://kadanka.net/
- * Description:       Minimal admin page (Tools > WP-CLI, on multisite Network Admin > Settings > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
+ * Plugin URI:        https://github.com/marian-kadanka/terminal-wp-cli
+ * Description:       Run WP-CLI commands from the WordPress admin, without SSH or shell access: live output, a Stop button, and a list of files to download or delete.
  * Version:           1.8.1
  * Requires at least: 5.3
  * Requires PHP:      7.4

@@ -3,7 +3,8 @@
 .gitattributes
 .gitignore
 .distignore
-CLAUDE.md
-dev
+.claude
+README.md
+.wordpress-org
 .github
 tests
