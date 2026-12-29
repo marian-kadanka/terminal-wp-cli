@@ -34,8 +34,8 @@
  *   define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders)
  *
  * Defaults when not defined:
- *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` in
- *         the folder where the site's PHP is installed (PHP_BINDIR), else `php` from PATH.
+ *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from
+ *         PATH, else `php` in the folder where the site's PHP is installed (PHP_BINDIR).
  *   WP-CLI, first found of: TERMINAL_WP_CLI_PHAR; the copy downloaded with the
  *         "Download WP-CLI" button; the host's own `wp` command; wp-cli.phar in this
  *         plugin's folder, in the folder above the WordPress root or in the WordPress
@@ -195,9 +195,13 @@ final class Terminal_WP_CLI {
 		if ( defined( 'TERMINAL_WP_CLI_PHP' ) ) {
 			return TERMINAL_WP_CLI_PHP;
 		}
-		$versioned = '/usr/php' . PHP_MAJOR_VERSION . PHP_MINOR_VERSION . '/bin/php';
-		// PHP_BINDIR: the folder the site's own PHP version installs its programs in.
-		foreach ( [ $versioned, PHP_BINDIR . '/php' ] as $candidate ) {
+		$dirs   = explode( ':', self::child_path( (string) getenv( 'PATH' ) ) );
+		array_unshift( $dirs, '/usr/php' . PHP_MAJOR_VERSION . PHP_MINOR_VERSION . '/bin' );
+		// PHP_BINDIR: the folder the site's own PHP version installs its programs in. Last, because
+		// that PHP may load extensions such as mysqli only with the web server's settings.
+		$dirs[] = PHP_BINDIR;
+		foreach ( $dirs as $dir ) {
+			$candidate = $dir . '/php';
 			if ( @is_file( $candidate ) && @is_executable( $candidate ) ) {
 				return $candidate;
 			}

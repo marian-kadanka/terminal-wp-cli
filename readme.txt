@@ -58,7 +58,7 @@ WP-CLI's source code: [github.com/wp-cli/wp-cli-bundle](https://github.com/wp-cl
 
 Optional settings, in `wp-config.php`:
 
-* `define( 'TERMINAL_WP_CLI_PHP', '/usr/bin/php' );` – PHP CLI binary to use. Default: `/usr/phpXY/bin/php` matching the site's PHP version if it exists, then `php` in the folder where the site's PHP is installed, otherwise `php` from PATH.
+* `define( 'TERMINAL_WP_CLI_PHP', '/usr/bin/php' );` – PHP CLI binary to use. Default: `/usr/phpXY/bin/php` matching the site's PHP version if it exists, then `php` from PATH, otherwise `php` in the folder where the site's PHP is installed.
 * `define( 'TERMINAL_WP_CLI_PHAR', '/path/to/wp-cli.phar' );` – WP-CLI to use, overriding both the downloaded copy and the host's `wp`.
 * `define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );` – PATH given to WP-CLI. Default: the server's PATH plus the standard system folders.
 
