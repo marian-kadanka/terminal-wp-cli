@@ -34,7 +34,8 @@
  *   define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders)
  *
  * Defaults when not defined:
- *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from PATH.
+ *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` in
+ *         the folder where the site's PHP is installed (PHP_BINDIR), else `php` from PATH.
  *   WP-CLI, first found of: TERMINAL_WP_CLI_PHAR; the copy downloaded with the
  *         "Download WP-CLI" button; the host's own `wp` command; wp-cli.phar in this
  *         plugin's folder, in the folder above the WordPress root or in the WordPress
@@ -189,7 +190,13 @@ final class Terminal_WP_CLI {
 			return TERMINAL_WP_CLI_PHP;
 		}
 		$versioned = '/usr/php' . PHP_MAJOR_VERSION . PHP_MINOR_VERSION . '/bin/php';
-		return @is_file( $versioned ) ? $versioned : 'php';
+		// PHP_BINDIR: the folder the site's own PHP version installs its programs in.
+		foreach ( [ $versioned, PHP_BINDIR . '/php' ] as $candidate ) {
+			if ( @is_file( $candidate ) && @is_executable( $candidate ) ) {
+				return $candidate;
+			}
+		}
+		return 'php';
 	}
 
 	/**
@@ -258,12 +265,20 @@ final class Terminal_WP_CLI {
 	/**
 	 * The host's own `wp` command, as an absolute path, or ''.
 	 * 1. Looks for an executable `wp` in the PATH given to WP-CLI (see child_path()).
-	 * 2. If PHP cannot see it there (open_basedir can hide those folders), asks the
+	 * 2. Looks in the bin folder of the home folder of the account PHP runs under, and in
+	 *    the bin folder next to the WordPress folder. A personal `wp` is often installed in
+	 *    ~/bin, which is in the PATH of a login shell but not of the web server.
+	 * 3. If PHP cannot see it there (open_basedir can hide those folders), asks the
 	 *    shell with `command -v wp`. That result is cached for an hour, so the page
 	 *    does not start a process on every load.
 	 */
 	private static function host_wp() {
-		foreach ( explode( ':', self::child_path( (string) getenv( 'PATH' ) ) ) as $dir ) {
+		$user   = function_exists( 'posix_getpwuid' ) && function_exists( 'posix_geteuid' ) ? posix_getpwuid( posix_geteuid() ) : false;
+		$home   = $user ? $user['dir'] : (string) getenv( 'HOME' );
+		$dirs   = explode( ':', self::child_path( (string) getenv( 'PATH' ) ) );
+		$dirs[] = rtrim( $home, '/' ) . '/bin';
+		$dirs[] = dirname( rtrim( ABSPATH, '/' ) ) . '/bin';
+		foreach ( $dirs as $dir ) {
 			$candidate = rtrim( $dir, '/' ) . '/wp';
 			if ( '' !== $dir && @is_file( $candidate ) && @is_executable( $candidate ) ) {
 				return $candidate;
