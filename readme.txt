@@ -29,8 +29,6 @@ This plugin does one thing only: it runs WP-CLI. It starts WP-CLI directly as a 
 
 * Export the database: `wp db export`
 * Replace the old address after moving a site: `wp search-replace 'https://old.example' 'https://new.example'` (add `--dry-run` to see the number of changes first)
-* Update plugins: `wp plugin update --all`
-* Turn off a plugin that causes trouble: `wp plugin deactivate plugin-name`
 * Check WordPress files for changes: `wp core verify-checksums`
 * Clear the object cache and expired transients: `wp cache flush`, `wp transient delete --expired`
 * See scheduled events: `wp cron event list`

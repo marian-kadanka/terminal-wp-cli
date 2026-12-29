@@ -80,8 +80,6 @@ Type commands with or without the leading `wp`:
 |---|---|
 | Export the database | `wp db export` |
 | Preview replacing the old address after a move | `wp search-replace 'https://old.example' 'https://new.example' --dry-run` |
-| Update all plugins | `wp plugin update --all` |
-| Turn off a plugin that causes trouble | `wp plugin deactivate plugin-name` |
 | Check WordPress files for changes | `wp core verify-checksums` |
 | Clear the object cache | `wp cache flush` |
 | Delete expired transients | `wp transient delete --expired` |
