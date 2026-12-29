@@ -13,7 +13,7 @@ Run WP-CLI commands from the WordPress admin (Tools > WP-CLI). Uses the host's W
 
 == Description ==
 
-Terminal for WP-CLI adds a page under **Tools > WP-CLI** where administrators can run [WP-CLI](https://wp-cli.org/) commands on sites without SSH access, see their output, and download or delete files that commands create (for example a `wp db export` dump).
+Terminal for WP-CLI adds a page under **Tools > WP-CLI** (on multisite: **Network Admin > Settings > WP-CLI**) where administrators can run [WP-CLI](https://wp-cli.org/) commands on sites without SSH access, see their output, and download or delete files that commands create (for example a `wp db export` dump).
 
 = Features =
 
@@ -55,7 +55,7 @@ WP-CLI's source code: [github.com/wp-cli/wp-cli-bundle](https://github.com/wp-cl
 
 1. Upload the `terminal-wp-cli` folder to `/wp-content/plugins/`, or install the zip via Plugins > Add New > Upload Plugin.
 2. Activate the plugin.
-3. Open Tools > WP-CLI. If the page shows "WP-CLI: not found" (the host has no `wp` command), click "Download WP-CLI".
+3. Open Tools > WP-CLI, or Network Admin > Settings > WP-CLI on multisite. If the page shows "WP-CLI: not found" (the host has no `wp` command), click "Download WP-CLI".
 
 Optional settings, in `wp-config.php`:
 
@@ -68,6 +68,10 @@ Optional settings, in `wp-config.php`:
 = Which WP-CLI does the plugin run? =
 
 The first one found of: `TERMINAL_WP_CLI_PHAR` from `wp-config.php`; the copy downloaded with the "Download WP-CLI" button; the host's own `wp` command, including one in the `bin` folder of the account's home folder or next to the WordPress folder; `wp-cli.phar` placed manually in this plugin's folder (for example added to the plugin zip before uploading it), in the folder above WordPress or in the WordPress folder; a file named `wp` in the WordPress folder. Files placed manually are used only when they are PHP files, as the official `wp-cli.phar` is. A copy in the plugin's folder is deleted when the plugin is updated. The page shows which one is used.
+
+= Which site do commands run on in a multisite network? =
+
+The main site, as when you run WP-CLI in a shell. To run a command on another site, add `--url=<site address>`, for example `option get home --url=example.com/shop`. Some commands, such as `site list` or `plugin install`, work on the whole network.
 
 = Where do files created by commands go? =
 

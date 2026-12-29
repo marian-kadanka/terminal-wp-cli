@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Terminal for WP-CLI
  * Plugin URI:        https://kadanka.net/
- * Description:       Minimal admin page (Tools > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
+ * Description:       Minimal admin page (Tools > WP-CLI, on multisite Network Admin > Settings > WP-CLI) that runs WP-CLI commands as `php wp-cli.phar ...` and lists files in the working directory (download / delete).
  * Version:           1.8.1
  * Requires at least: 5.3
  * Requires PHP:      7.4
@@ -71,7 +71,7 @@ final class Terminal_WP_CLI {
 	const PHAR_SHA_URL = 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar.sha512';
 
 	public static function init() {
-		add_action( 'admin_menu', [ __CLASS__, 'menu' ] );
+		add_action( is_multisite() ? 'network_admin_menu' : 'admin_menu', [ __CLASS__, 'menu' ] );
 		// Download goes through wp-admin/admin-post.php so headers can be sent before any admin HTML.
 		add_action( 'admin_post_terminal_wp_cli_download', [ __CLASS__, 'download' ] );
 		// Background jobs: output polling (logged-in users only; no _nopriv hook).
@@ -119,7 +119,10 @@ final class Terminal_WP_CLI {
 			// Stores the callback in an option. Done here, not on activation, because
 			// WordPress does not run activation hooks when it updates a plugin.
 			register_uninstall_hook( __FILE__, [ __CLASS__, 'uninstall' ] );
-			$hook = add_management_page( 'WP-CLI', 'WP-CLI', self::menu_cap(), self::SLUG, [ __CLASS__, 'page' ] );
+			// On multisite, commands run on the main site by default, so the page is not in the
+			// admin of each site. Network Admin has no Tools menu.
+			$parent = is_multisite() ? 'settings.php' : 'tools.php';
+			$hook   = add_submenu_page( $parent, 'WP-CLI', 'WP-CLI', self::menu_cap(), self::SLUG, [ __CLASS__, 'page' ] );
 			// Before any output: ask nginx not to buffer this response, so keepalive()
 			// output of a command running inside the request is passed on at once.
 			add_action( 'load-' . $hook, function () {
@@ -132,10 +135,10 @@ final class Terminal_WP_CLI {
 					self::enqueue_job_script();
 				}
 			} );
-			add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), function ( $links ) {
+			add_filter( ( is_multisite() ? 'network_admin_' : '' ) . 'plugin_action_links_' . plugin_basename( __FILE__ ), function ( $links ) use ( $parent ) {
 				array_unshift(
 					$links,
-					'<a href="' . esc_url( admin_url( 'tools.php?page=' . self::SLUG ) ) . '">Terminal</a>',
+					'<a href="' . esc_url( self_admin_url( $parent . '?page=' . self::SLUG ) ) . '">Terminal</a>',
 					'<a href="' . esc_url( 'https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=marian.kadanka@gmail.com&item_name=Donation+for+Marian+Kadanka' ) . '" target="_blank" rel="noopener noreferrer">Donate</a>'
 				);
 				return $links;
@@ -1398,6 +1401,9 @@ JS
 				</form>
 				<span class="description">from <a href="<?php echo esc_url( self::PHAR_URL ); ?>" target="_blank" rel="noopener noreferrer">github.com/wp-cli/builds</a> to <code><?php echo esc_html( self::downloaded_phar() ); ?></code><?php if ( @is_file( self::downloaded_phar() ) ) : ?>, downloaded <?php echo esc_html( wp_date( 'Y-m-d H:i', (int) filemtime( self::downloaded_phar() ) ) ); ?><?php endif; ?></span><br>
 				WordPress: <code><?php echo esc_html( rtrim( ABSPATH, '/' ) ); ?></code> (added as <code>--path</code> unless you pass one)<br>
+				<?php if ( is_multisite() ) : ?>
+					Site: commands run on the main site unless you add <code>--url=&lt;site address&gt;</code><br>
+				<?php endif; ?>
 				Working directory: <code><?php echo esc_html( self::workdir() ); ?></code> (relative paths and default output files go here; this is the public web root)
 			</div>
 			<form method="post">
