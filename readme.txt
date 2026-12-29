@@ -88,6 +88,16 @@ The PHP CLI binary is loading a configuration that does not enable the Phar exte
 
 WP-CLI finds these programs only through PATH. Set `TERMINAL_WP_CLI_PATH` to include the folder that contains them.
 
+On hosts whose PHP is built with `--enable-sigchild`, WP-CLI 3 can show this error although the program is in PATH. The plugin works around it, see the next question. If the error remains there, the host's command line PHP may have neither the `pcntl` nor the `FFI` extension enabled; WP-CLI 2.12 does not have this problem.
+
+= Why does the plugin use pcntl or FFI? =
+
+Only to get correct exit codes on hosts whose PHP is built with `--enable-sigchild` (for example OVH shared hosting). On other hosts this code is skipped.
+
+Every program reports an exit code when it ends; 0 means success. PHP built with that option has its own handler for the system's "a program has ended" signal (SIGCHLD), and that handler discards the exit code. PHP then often reports -1 even when the program succeeded. WP-CLI 3 checks these codes, so it decides that `mysqldump` is not available and `wp db export` fails.
+
+PHP has no setting to switch the handler off. On such hosts, `runner.php` therefore restores the system's default handling of that one signal, for itself and, loaded with WP-CLI's `--require` option, for WP-CLI: with `pcntl_signal()` if the `pcntl` extension is available, otherwise by calling the C function `signal()` through the `FFI` extension. This happens only in the command line processes the plugin starts, never in the PHP that serves the website, and nothing from the request is passed to it. If neither extension is available, nothing changes.
+
 = Commands fail with "Permission denied" =
 
 The host refuses to start the command. Ask the host whether running PHP CLI commands from PHP is allowed.

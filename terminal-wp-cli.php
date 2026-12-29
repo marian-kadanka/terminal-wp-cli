@@ -336,13 +336,31 @@ final class Terminal_WP_CLI {
 	 * build starts with `#!/usr/bin/env php`) is run with the configured PHP binary,
 	 * so the PHPRC/PATH handling applies. Anything else, e.g. a host's shell wrapper
 	 * script, or a file PHP may not read because of open_basedir, is run directly.
+	 *
+	 * On PHP built with --enable-sigchild (e.g. OVH shared hosting), WP-CLI's --require
+	 * option makes it load runner.php before the command. Such a PHP loses the exit codes of
+	 * programs it starts, and WP-CLI 3 then takes mysqldump for missing and refuses
+	 * `db export`. runner.php explains the cause and the fix.
 	 */
 	private static function wpcli_prefix( $path ) {
 		$head = (string) @file_get_contents( $path, false, null, 0, 256 );
 		$php  = 0 === strpos( $head, '<?php' )
 			|| 1 === preg_match( '~^#![^\n]*\bphp[0-9.]*\s*(\n|$)~', $head );
 		// Without a php.ini, PHP CLI stops at 128M, too little for WP-CLI on a site with large plugins.
-		return $php ? [ self::php_bin(), '-d', 'memory_limit=-1', $path ] : [ $path ];
+		$prefix = $php ? [ self::php_bin(), '-d', 'memory_limit=-1', $path ] : [ $path ];
+
+		// This checks the web server's PHP. Where phpinfo() is disabled, the option is added
+		// anyway: runner.php checks the command line PHP itself and does nothing if it is fine.
+		$info = '';
+		if ( function_exists( 'phpinfo' ) ) {
+			ob_start();
+			phpinfo( INFO_GENERAL );
+			$info = (string) ob_get_clean();
+		}
+		if ( '' === $info || false !== strpos( $info, '--enable-sigchild' ) ) {
+			$prefix[] = '--require=' . __DIR__ . '/runner.php';
+		}
+		return $prefix;
 	}
 
 	/* ------------------------------------------------------------------ */
