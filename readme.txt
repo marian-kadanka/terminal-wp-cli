@@ -5,7 +5,7 @@ Tags: wp-cli, terminal, command line, console, shared hosting
 Requires at least: 5.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.8.1
+Stable tag: 1.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -136,5 +136,5 @@ Only to get correct exit codes on hosts such as OVH, whose PHP discards them. It
 
 == Changelog ==
 
-= 1.8.1 =
+= 1.9.0 =
 * First release on WordPress.org.
