@@ -31,7 +31,7 @@
  * Configuration (optional, in wp-config.php):
  *   define( 'TERMINAL_WP_CLI_PHP',  '/usr/php82/bin/php' );          // PHP CLI binary
  *   define( 'TERMINAL_WP_CLI_PHAR', '/path/to/wp-cli.phar' );         // WP-CLI phar
- *   define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders)
+ *   define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );  // PATH for WP-CLI (default: server PATH + standard folders + WordPress folder)
  *
  * Defaults when not defined:
  *   PHP:  /usr/phpXY/bin/php matching the site's PHP version (e.g. /usr/php82/bin/php), else `php` from
@@ -223,8 +223,14 @@ final class Terminal_WP_CLI {
 	 * server's PATH may lack /usr/local/bin (e.g. FreeBSD, where those live there).
 	 * Keeps the existing PATH first and appends the standard folders it is missing.
 	 * Override completely with TERMINAL_WP_CLI_PATH in wp-config.php.
+	 *
+	 * @param string $path      The server's PATH, '' when it has none.
+	 * @param bool   $with_root True when starting a program: the WordPress folder comes last, so
+	 *                          that a mysqldump uploaded there is found. False when looking for
+	 *                          php and wp.
+	 * @return string Folders separated by colons.
 	 */
-	private static function child_path( $path ) {
+	private static function child_path( $path, $with_root = false ) {
 		if ( defined( 'TERMINAL_WP_CLI_PATH' ) ) {
 			return TERMINAL_WP_CLI_PATH;
 		}
@@ -233,6 +239,9 @@ final class Terminal_WP_CLI {
 			if ( ! in_array( $dir, $dirs, true ) ) {
 				$dirs[] = $dir;
 			}
+		}
+		if ( $with_root ) {
+			$dirs[] = self::workdir();
 		}
 		return implode( ':', $dirs );
 	}
@@ -484,7 +493,7 @@ final class Terminal_WP_CLI {
 		// its own (wrong extension_dir -> Phar missing -> WP-CLI cannot start).
 		$env = getenv();
 		unset( $env['PHPRC'] );
-		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '' );
+		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '', true );
 		$socket      = self::mysql_socket();
 		if ( '' !== $socket ) {
 			$env['MYSQL_UNIX_PORT'] = $socket;
@@ -558,7 +567,7 @@ final class Terminal_WP_CLI {
 		}
 		// Same for PATH (see child_path()).
 		$old_path = getenv( 'PATH' );
-		putenv( 'PATH=' . self::child_path( false !== $old_path ? $old_path : '' ) );
+		putenv( 'PATH=' . self::child_path( false !== $old_path ? $old_path : '', true ) );
 		// Same for the database socket (see mysql_socket()).
 		$socket = self::mysql_socket();
 		if ( '' !== $socket ) {
@@ -730,7 +739,7 @@ final class Terminal_WP_CLI {
 
 		$env = getenv();
 		unset( $env['PHPRC'] );
-		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '' );
+		$env['PATH'] = self::child_path( isset( $env['PATH'] ) ? $env['PATH'] : '', true );
 		$socket      = self::mysql_socket();
 		if ( '' !== $socket ) {
 			$env['MYSQL_UNIX_PORT'] = $socket;

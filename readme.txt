@@ -60,7 +60,7 @@ Optional settings, in `wp-config.php`:
 
 * `define( 'TERMINAL_WP_CLI_PHP', '/usr/bin/php' );` – PHP CLI binary to use. Default: `/usr/phpXY/bin/php` matching the site's PHP version if it exists, then `php` from PATH, otherwise `php` in the folder where the site's PHP is installed.
 * `define( 'TERMINAL_WP_CLI_PHAR', '/path/to/wp-cli.phar' );` – WP-CLI to use, overriding both the downloaded copy and the host's `wp`.
-* `define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );` – PATH given to WP-CLI. Default: the server's PATH plus the standard system folders.
+* `define( 'TERMINAL_WP_CLI_PATH', '/usr/local/bin:/usr/bin:/bin' );` – PATH given to WP-CLI. Default: the server's PATH plus the standard system folders and the WordPress folder.
 
 == Frequently Asked Questions ==
 
@@ -86,7 +86,7 @@ The PHP CLI binary is loading a configuration that does not enable the Phar exte
 
 = "The mysqldump or mariadb-dump binary is not available" =
 
-WP-CLI finds these programs only through PATH. Set `TERMINAL_WP_CLI_PATH` to include the folder that contains them.
+WP-CLI finds these programs only through PATH. The plugin adds the standard system folders and the WordPress folder to it, so if the server has neither program, an executable `mysqldump` uploaded to the WordPress folder is used. For any other folder, set `TERMINAL_WP_CLI_PATH`.
 
 On hosts whose PHP is built with `--enable-sigchild`, WP-CLI 3 can show this error although the program is in PATH. The plugin works around it, see the next question. If the error remains there, the host's command line PHP may have neither the `pcntl` nor the `FFI` extension enabled; WP-CLI 2.12 does not have this problem.
 
