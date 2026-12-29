@@ -694,7 +694,7 @@ final class Terminal_WP_CLI {
 	/**
 	 * Folder for job output: WordPress's temp folder (get_temp_dir(), usually the
 	 * system /tmp) + a per-site name. Each job gets a subfolder with a random 32-character
-	 * name. Output can contain secrets, so files are created 0600 and the folder 0700.
+	 * name. Output can contain secrets, so only the site user may open the folder (0700).
 	 */
 	private static function jobs_dir() {
 		return rtrim( get_temp_dir(), '/' ) . '/terminal-wp-cli-' . substr( wp_hash( 'terminal-wp-cli-jobs' ), 0, 12 );
@@ -745,7 +745,6 @@ final class Terminal_WP_CLI {
 		if ( ! @mkdir( $dir, 0700 ) ) {
 			return [ 'ok' => false, 'argv' => $argv, 'error' => 'Could not create ' . $dir ];
 		}
-		$old_umask = umask( 0077 );   // output files readable by the site user only
 		file_put_contents( $dir . '/started', (string) time() );
 		file_put_contents( $dir . '/args.json', wp_json_encode( self::redact( $args ) ) );
 
@@ -760,7 +759,6 @@ final class Terminal_WP_CLI {
 		$cmd  = array_merge( [ self::php_bin(), __DIR__ . '/runner.php', 'spawn', $dir, '--' ], $argv );
 		$spec = [ 0 => [ 'pipe', 'r' ], 1 => [ 'file', $dir . '/runner.log', 'a' ], 2 => [ 'file', $dir . '/runner.log', 'a' ] ];
 		$proc = @proc_open( $cmd, $spec, $pipes, self::workdir(), $env );
-		umask( $old_umask );
 		if ( ! is_resource( $proc ) ) {
 			$err = error_get_last();
 			return [ 'ok' => false, 'argv' => $argv, 'error' => $err ? $err['message'] : 'proc_open() failed' ];
